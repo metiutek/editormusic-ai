@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import time
 import urllib.request
@@ -149,7 +150,19 @@ def ui_url(port: int = UI_PORT) -> str:
     return f"http://127.0.0.1:{port}"
 
 
+def porta_aperta(port: int, host: str = "127.0.0.1", timeout: float = 0.25) -> bool:
+    """C'e' qualcuno in ascolto? Un connect breve: su Windows un HTTP verso una porta chiusa resta
+    appeso secondi (i SYN si ripetono), e questo controllo sta nel caricamento della UI."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def ui_attiva(port: int = UI_PORT) -> bool:
+    if not porta_aperta(port):
+        return False
     try:
         with urllib.request.urlopen(ui_url(port), timeout=1.5) as r:
             return r.status < 500
@@ -186,6 +199,7 @@ def ui_ferma() -> dict:
 
 def ui_stato(port: int = UI_PORT) -> dict:
     proc = _ui.get("proc")
-    return {"url": ui_url(port), "running": ui_attiva(port),
-            "starting": bool(proc is not None and proc.poll() is None and not ui_attiva(port)),
+    attiva = ui_attiva(port)
+    return {"url": ui_url(port), "running": attiva,
+            "starting": bool(proc is not None and proc.poll() is None and not attiva),
             "started_by_medit": bool(proc is not None and proc.poll() is None)}

@@ -29,7 +29,7 @@ MIDI_EXTS = {".mid", ".midi"}
 
 TRACK_KINDS = ("midi", "audio", "bus")
 CLIP_KINDS = ("midi", "audio")
-INSTRUMENT_TYPES = ("synth", "fm", "pluck", "drums", "sampler")
+INSTRUMENT_TYPES = ("synth", "fm", "pluck", "drums", "sampler", "voice")
 
 # tavolozza delle tracce: si sceglie in ordine, l'utente la cambia a piacere
 TRACK_COLORS = ("#e05a5a", "#e0915a", "#d9c24f", "#7bc96f", "#4fb8a8", "#4f8fd9",
@@ -47,7 +47,10 @@ def new_id(prefix: str) -> str:
 
 def to_dict(obj: Any) -> Any:
     if is_dataclass(obj):
-        return {f.name: to_dict(getattr(obj, f.name)) for f in fields(obj)}
+        # i campi marcati ``vuoto_fuori`` restano fuori dal JSON quando sono vuoti: le note
+        # senza sillaba non cambiano (ne' il file, ne' le chiavi della cache del render)
+        return {f.name: to_dict(getattr(obj, f.name)) for f in fields(obj)
+                if not (f.metadata.get("vuoto_fuori") and not getattr(obj, f.name))}
     if isinstance(obj, list):
         return [to_dict(v) for v in obj]
     if isinstance(obj, dict):
@@ -118,10 +121,16 @@ class Asset:
 
 @dataclass
 class Note:
+    """Una nota. Sulle tracce con lo strumento ``voice`` porta anche la sillaba da cantare
+    (``lyric``; "-" = continua la vocale della nota prima, un melisma) e i segni di
+    espressione (``expr``: ``v`` vibrato, ``/`` attacco scivolato dal basso, ``'`` respiro
+    prima, ``0`` niente vibrato). Accenti e piano stanno nella velocity."""
     pitch: int = 60
     start: float = 0.0     # beat dall'inizio della clip
     length: float = 1.0    # beat
     velocity: int = 100    # 1..127
+    lyric: str = field(default="", metadata={"vuoto_fuori": True})
+    expr: str = field(default="", metadata={"vuoto_fuori": True})
 
 
 @dataclass

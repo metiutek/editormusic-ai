@@ -11,6 +11,7 @@ import { Browse, Export, Modal, NewSong, Questions } from './Dialogs.jsx'
 import Icon from './Icons.jsx'
 import Dock from './Dock.jsx'
 import PianoRoll from './PianoRoll.jsx'
+import Projects, { SongMenu } from './Projects.jsx'
 import { Player } from './player.js'
 import { Recorder, encodeWav, trimStart } from './recorder.js'
 import Splitter, { useSize } from './Splitter.jsx'
@@ -38,6 +39,9 @@ export default function App() {
   const [recLane, setRecLane] = useState(null)    // {track, start (s)}: regione che cresce mentre si registra
   const [metroMenu, setMetroMenu] = useState(false)
   const [dialog, setDialog] = useState(null)
+  // schermata dei progetti (recenti, raccolte): all'avvio se la canzone e' nuova e vuota
+  const [projects, setProjects] = useState(false)
+  const [lists, setLists] = useState(null)        // recenti e raccolte, per il menu e "nuova canzone"
   const [question, setQuestion] = useState(null)
   const [llm, setLlm] = useState(null)
   const [ppb, setPpb] = useState(20)
@@ -69,6 +73,7 @@ export default function App() {
   useEffect(() => {
     api('/api/state').then(s => {
       setSt(s)
+      if (!s.path && !s.project?.tracks?.length) setProjects(true)
       setCatalog({ effects: s.effects, sounds: s.sounds, chains: s.chains, instruments: s.instruments, theory: s.theory, home: s.home })
       setLlm(s.chat)
     }).catch(e => setErr(e.message))
@@ -224,7 +229,7 @@ export default function App() {
   // scorciatoie
   useEffect(() => {
     const key = e => {
-      if (e.target.closest('input, textarea, select') || dialog || question) return
+      if (e.target.closest('input, textarea, select') || dialog || question || projects) return
       const mod = e.ctrlKey || e.metaKey
       if (e.code === 'Space') { e.preventDefault(); playPause() }
       else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); run(e.shiftKey ? 'redo' : 'undo') }
@@ -313,13 +318,27 @@ export default function App() {
     el.scrollLeft = 0
   }
 
+  // una canzone aperta da un'altra parte (progetti, finestra apri, raccolta): l'editor riparte pulito
+  const aperta = s => { setSt(s); setSel(null); setRollClip(null); stop(); setDialog(null); setProjects(false) }
+  const caricaListe = () => api('/api/progetti').then(setLists).catch(() => {})
+  useEffect(() => { caricaListe() }, [st?.path])
+  const dopoFile = r => { if (r?.recent) setLists(r); if (r?.project !== undefined) setSt(s => ({ ...s, ...r })); else ricarica() }
+  const creaCanzone = async body => {
+    try {
+      aperta(await api(body.collection ? '/api/raccolta/canzone' : '/api/project/create', { body }))
+    } catch (e) { setErr(e.message) }
+  }
+
   if (!st) return <div className="loading">{err || 'Loading medit…'}</div>
 
   return (
     <div className={'app' + (rec === 'rec' ? ' recording' : '')} onDragOver={e => e.preventDefault()} onDrop={onDrop}>
       <div className="topbar">
         <img className="logo" src="./logo.svg" alt="" /><b className="brand">medit</b>
+        <button className="icon-btn" title="Projects: recent songs and collections" onClick={() => setProjects(true)}><Icon name="history" size={15} /></button>
         <span className="docname" title={st.path || 'not saved'}>{project?.name}{st.path ? '' : ' •'}</span>
+        {st.path && <SongMenu song={{ path: st.path, name: project?.name }} collections={lists?.collections} title="This song: rename, duplicate, move, delete"
+          onDone={dopoFile} setErr={setErr} />}
         <button onClick={() => setDialog('new')}>New</button>
         <button onClick={() => setDialog('open')}>Open</button>
         <button onClick={salva} title="Ctrl+S">Save</button>
@@ -370,10 +389,10 @@ export default function App() {
             <button className="icon-btn" title="Zoom out (Ctrl+wheel)" onClick={() => setPpb(z => Math.max(2, z / 1.3))}>−</button>
             <button className="icon-btn" title="Zoom in (Ctrl+wheel)" onClick={() => setPpb(z => Math.min(200, z * 1.3))}>+</button>
             <button className="icon-btn" title="Fit the whole song" onClick={fit}><Icon name="expand" size={14} /></button>
-            <button className={dock.open && dock.view === 'mixer' ? 'on' : ''} title="Mixer: all channels in the bottom panel"
-              onClick={() => setDock(d => (d.open && d.view === 'mixer' ? { ...d, open: false } : { open: true, view: 'mixer' }))}><Icon name="sliders" size={13} /> Mixer</button>
-            <button className={dock.open && dock.view === 'master' ? 'on' : ''} title="Master effects and mastering"
-              onClick={() => setDock(d => (d.open && d.view === 'master' ? { ...d, open: false } : { open: true, view: 'master' }))}>Master</button>
+            <button className={dock.open && dock.view === 'mixer' && !rc ? 'on' : ''} title="Mixer: all channels in the bottom panel"
+              onClick={() => { setRollClip(null); setDock(d => (d.open && d.view === 'mixer' && !rc ? { ...d, open: false } : { open: true, view: 'mixer' })) }}><Icon name="sliders" size={13} /> Mixer</button>
+            <button className={dock.open && dock.view === 'master' && !rc ? 'on' : ''} title="Master effects and mastering"
+              onClick={() => { setRollClip(null); setDock(d => (d.open && d.view === 'master' && !rc ? { ...d, open: false } : { open: true, view: 'master' })) }}>Master</button>
             <span className="hint ellipsis">{Math.round(project.bars * 100) / 100} bars · {fmtTime(project.duration_s)} · double-click a name to rename · right-click for more · Ctrl+wheel to zoom</span>
           </div>
           <Arrange project={project} ppb={ppb} setPpb={setPpb} selection={sel} setSelection={selectArr}
@@ -414,10 +433,12 @@ export default function App() {
         </div>
       </div>
 
-      {dialog === 'new' && <NewSong modes={catalog.theory?.modes} home={catalog.home} onClose={() => setDialog(null)}
-        onCreate={async body => { try { setSt(await api('/api/project/create', { body })); setSel(null); setRollClip(null); stop(); setDialog(null) } catch (e) { setErr(e.message) } }} />}
+      {projects && <Projects openPath={st.path} setErr={setErr} onOpened={aperta}
+        onNew={() => setDialog('new')} onOpenFile={() => setDialog('open')} onClose={() => setProjects(false)} />}
+      {dialog === 'new' && <NewSong modes={catalog.theory?.modes} home={catalog.home} collections={lists?.collections}
+        onClose={() => setDialog(null)} onCreate={creaCanzone} />}
       {dialog === 'open' && <Browse mode="open" home={catalog.home} onClose={() => setDialog(null)}
-        onPick={async ([p]) => { setBusy('opening…'); try { setSt(await api('/api/project/open', { body: { path: p } })); setSel(null); setRollClip(null); stop(); setDialog(null) } catch (e) { setErr(e.message) } setBusy('') }} />}
+        onPick={async ([p]) => { setBusy('opening…'); try { aperta(await api('/api/project/open', { body: { path: p } })) } catch (e) { setErr(e.message) } setBusy('') }} />}
       {dialog === 'import' && <Browse mode="import" home={catalog.home} onClose={() => setDialog(null)}
         onPick={async paths => { setDialog(null); setBusy('importing…'); try { setSt(await api('/api/import', { body: { paths, bar: nowBar() } })) } catch (e) { setErr(e.message) } setBusy('') }} />}
       {dialog === 'export' && <Export project={project} home={catalog.home} path={st.path} onClose={() => setDialog(null)}

@@ -1,6 +1,7 @@
 // Piano roll della clip MIDI scelta. Clic sul vuoto = nota nuova (trascina per la
 // durata), trascina una nota = sposta, bordo destro = allunga, tasto destro o
 // Alt+clic = cancella, Maiusc+rotella = velocity. Ogni gesto e' UN set_notes.
+// Su una traccia voce: doppio clic su una nota = la sua sillaba (Tab passa alla nota dopo).
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Icon from './Icons.jsx'
 import { DRUM_NAMES, isBlack, notesFromList, notesToList, pitchName, roundTo, scalePcs, snap } from './util.js'
@@ -16,6 +17,8 @@ const LO = 21, HI = 108
 function PianoRoll({ project, clip, track, run, player, grid, setGrid, spb, onClose, height }) {
   const bpb = (project.time_sig[0] * 4) / project.time_sig[1]
   const drums = track?.instrument_type === 'drums'
+  const voce = track?.instrument_type === 'voice'
+  const [sillaba, setSillaba] = useState(null)   // { k, testo }: la sillaba che si sta scrivendo
   const [notes, setNotes] = useState(() => notesFromList(clip.note_list))
   const [sel, setSel] = useState(new Set())
   const [ppb, setPpb] = useState(48)
@@ -179,6 +182,24 @@ function PianoRoll({ project, clip, track, run, player, grid, setGrid, spb, onCl
     commit(notes.map((n, k) => target.has(k) ? { ...n, velocity: Math.max(1, Math.min(127, n.velocity + (e.deltaY < 0 ? 8 : -8))) } : n), sel)
   }
 
+  // sillabe: doppio clic su una nota, Invio conferma, Tab va alla nota successiva
+  const ordine = useMemo(() => notes.map((n, i) => i).sort((a, b) => notes[a].start - notes[b].start || notes[a].pitch - notes[b].pitch), [notes])
+  const apriSillaba = k => setSillaba({ k, testo: notes[k]?.lyric || '' })
+  const doppio = e => {
+    if (!voce) return
+    const { beat, pitch } = pos(e)
+    const k = notes.findIndex(n => n.pitch === pitch && beat >= n.start && beat <= n.start + n.length)
+    if (k >= 0) apriSillaba(k)
+  }
+  const chiudiSillaba = (avanti = false) => {
+    const s = sillaba
+    if (!s) return
+    const testo = s.testo.trim()
+    const prossima = avanti ? ordine[ordine.indexOf(s.k) + 1] : undefined
+    if (testo !== (notes[s.k]?.lyric || '')) commit(notes.map((n, k) => k === s.k ? { ...n, lyric: testo } : n), new Set([s.k]))
+    setSillaba(prossima !== undefined ? { k: prossima, testo: notes[prossima]?.lyric || '' } : null)
+  }
+
   const scelte = sel.size ? [...sel] : null
   const editNotes = body => {
     if (body.transpose && scelte) selKeys.current = new Set(scelte.map(i => chiave({ ...notes[i], pitch: notes[i].pitch + body.transpose })))
@@ -203,7 +224,7 @@ function PianoRoll({ project, clip, track, run, player, grid, setGrid, spb, onCl
   return (
     <div className="roll" style={height ? { height } : undefined}>
       <div className="roll-bar">
-        <b>{clip.name}</b><span className="hint">{track?.name} · bar {clip.bar} · {notes.length} notes{sel.size ? ` · ${sel.size} selected` : ''}</span>
+        <b>{clip.name}</b><span className="hint">{track?.name} · bar {clip.bar} · {notes.length} notes{sel.size ? ` · ${sel.size} selected` : ''}{voce ? ' · double-click a note for its syllable' : ''}</span>
         <span className="grow" />
         <label>Snap <select value={grid} onChange={e => setGrid(Number(e.target.value))}>
           {[[1, '1/4'], [0.5, '1/8'], [0.25, '1/16'], [0.125, '1/32'], [1 / 3, '1/8T'], [1 / 6, '1/16T'], [0, 'off']].map(([v, n]) =>
@@ -220,7 +241,8 @@ function PianoRoll({ project, clip, track, run, player, grid, setGrid, spb, onCl
         <button className="icon-btn" title="Zoom in (Ctrl+wheel)" onClick={() => setPpb(z => Math.min(240, z * 1.4))}>+</button>
         <button className="icon-btn" title="Close (Esc)" onClick={onClose}>✕</button>
       </div>
-      <div className="roll-body" ref={box} onPointerDown={down} onContextMenu={e => e.preventDefault()} onWheel={wheel}>
+      <div className="roll-body" ref={box} onPointerDown={down} onContextMenu={e => e.preventDefault()} onWheel={wheel}
+        onDoubleClick={doppio}>
         <div style={{ position: 'relative', width: KEYS + W, height: rows.length * RH }}>
           {rows.map(p => (
             <div key={p} className={'roll-row' + (isBlack(p) ? ' black' : '') + (!drums && pcs.includes(p % 12) ? ' inscale' : '')}
@@ -240,7 +262,21 @@ function PianoRoll({ project, clip, track, run, player, grid, setGrid, spb, onCl
             <div key={k} className={'note' + (sel.has(k) ? ' sel' : '')}
               style={{ left: KEYS + n.start * ppb, top: Y(n.pitch) + 1, width: Math.max(3, n.length * ppb - 1), height: RH - 2,
                 opacity: 0.45 + 0.55 * n.velocity / 127, '--c': track?.color }}
-              title={`${pitchName(n.pitch)} · start ${n.start} · length ${n.length} · velocity ${n.velocity}`} />))}
+              title={`${pitchName(n.pitch)} · start ${n.start} · length ${n.length} · velocity ${n.velocity}`
+                + (voce ? ` · “${n.lyric || 'a'}”${n.expr ? ` ${n.expr}` : ''} (double-click to edit)` : '')}>
+              {voce && n.lyric && <span className="lyr">{n.lyric}</span>}
+            </div>))}
+          {sillaba && notes[sillaba.k] && (
+            <input className="lyr-edit" autoFocus value={sillaba.testo} placeholder="syllable"
+              style={{ left: KEYS + notes[sillaba.k].start * ppb, top: Y(notes[sillaba.k].pitch) - 3 }}
+              onPointerDown={e => e.stopPropagation()}
+              onChange={e => setSillaba({ ...sillaba, testo: e.target.value })}
+              onBlur={() => chiudiSillaba()}
+              onKeyDown={e => {
+                if (e.key === 'Enter') { e.preventDefault(); chiudiSillaba() }
+                if (e.key === 'Tab') { e.preventDefault(); chiudiSillaba(true) }
+                if (e.key === 'Escape') { e.stopPropagation(); setSillaba(null) }
+              }} />)}
           <Playhead player={player} toX={toX} height={H} />
         </div>
       </div>

@@ -17,13 +17,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import weakref
 from pathlib import Path
 
 import numpy as np
 
-from . import audio_io
+from . import audio_io, canto, synth
 from . import effects as fx
-from . import synth
 from .model import Clip, Project, Track, to_dict
 
 TAIL_S = 2.5          # coda dopo l'ultima nota: riverberi e rilasci
@@ -128,6 +128,7 @@ def _cache_put(k: str, v: np.ndarray) -> None:
 
 def clear_cache() -> None:
     _CACHE.clear()
+    _PIENE.clear()
     synth._NOTE.clear()
     synth._NOTE_BYTES = 0
 
@@ -183,48 +184,80 @@ def _loader(project: Project, base_dir: str | None, sr: int):
     return carica
 
 
-def _fade(n: int, fi: int, fo: int) -> np.ndarray | None:
+def _fade(n: int, fi: int, fo: int, j0: int = 0, j1: int | None = None) -> np.ndarray | None:
+    """Guadagno di fade-in/fade-out di una clip lunga ``n``, solo il tratto [j0, j1): la
+    riproduzione a pezzi non alloca la curva di tutta la clip a ogni pezzo."""
     if fi <= 0 and fo <= 0:
         return None
-    g = np.ones(n)
+    j1 = n if j1 is None else min(j1, n)
+    j0 = max(0, min(j0, j1))
+    i = np.arange(j0, j1, dtype=np.float64)
+    g = np.ones(j1 - j0)
     if fi > 0:
         m = min(fi, n)
-        g[:m] = np.sin(np.linspace(0, np.pi / 2, m)) ** 2
+        q = i < m
+        g[q] = np.sin(i[q] * (np.pi / 2 / max(1, m - 1))) ** 2
     if fo > 0:
         m = min(fo, n)
-        g[n - m:] *= np.cos(np.linspace(0, np.pi / 2, m)) ** 2
+        q = i >= n - m
+        g[q] *= np.cos((i[q] - (n - m)) * (np.pi / 2 / max(1, m - 1))) ** 2
     return g
 
 
-def _audio_clip(project: Project, clip: Clip, sr: int, n: int, carica) -> tuple[int, np.ndarray] | None:
+# file audio trasposti: il ricampionamento del file intero si fa una volta, non a ogni pezzo
+_TRASPOSTI: dict[tuple, tuple] = {}
+
+
+def _trasposto(src: np.ndarray, semitoni: float) -> np.ndarray:
+    k = (id(src), float(semitoni))
+    v = _TRASPOSTI.get(k)
+    if v is not None and v[0]() is src:
+        return v[1]
+    y = synth._resample(src, 2 ** (semitoni / 12.0))
+    while len(_TRASPOSTI) >= 8:
+        _TRASPOSTI.pop(next(iter(_TRASPOSTI)))
+    _TRASPOSTI[k] = (weakref.ref(src), y)
+    return y
+
+
+def _audio_clip(project: Project, clip: Clip, sr: int, n: int, carica, a: int = 0,
+                fine: int | None = None) -> tuple[int, np.ndarray] | None:
+    """(inizio, campioni) della clip audio, tagliata a ``n``. Con ``a``/``fine`` solo il tratto
+    [a, fine) della canzone: stessi campioni del render intero, senza copiare tutto il file."""
     if clip.muted or not clip.asset:
         return None
     src = carica(clip.asset)
     if src is None:
         return None
     if clip.transpose:
-        src = synth._resample(src, 2 ** (clip.transpose / 12.0))
+        src = _trasposto(src, clip.transpose)
     s0 = beat_sample(project, clip.start, sr)
     lung = beat_sample(project, clip.start + clip.length, sr) - s0
     if lung <= 0 or s0 >= n:
         return None
     i0 = int(clip.offset * sr)
+    fine = n if fine is None else min(n, fine)
     if clip.loop_length > 0:
         L = max(1, beat_sample(project, clip.loop_length, sr))
         pezzo = src[:, i0:i0 + L]
         if pezzo.shape[-1] == 0:
             return None
-        rip = int(math.ceil(lung / pezzo.shape[-1]))
-        seg = np.tile(pezzo, (1, rip))[:, :lung]
+        tot = lung                                   # il giro si ripete fino alla fine della clip
     else:
-        seg = src[:, i0:i0 + lung]
-    if seg.shape[-1] == 0:
+        pezzo = None
+        tot = max(0, min(lung, src.shape[-1] - i0))  # il file puo' finire prima della clip
+    j0, j1 = max(0, a - s0), min(tot, fine - s0)    # tratto della clip che serve
+    if tot == 0 or j1 <= j0:
         return None
+    if pezzo is not None:
+        seg = pezzo[:, np.arange(j0, j1) % pezzo.shape[-1]]
+    else:
+        seg = src[:, i0 + j0:i0 + j1]
     seg = seg.astype(np.float64) * _db(clip.gain_db)
-    g = _fade(seg.shape[-1], beat_sample(project, clip.fade_in, sr), beat_sample(project, clip.fade_out, sr))
+    g = _fade(tot, beat_sample(project, clip.fade_in, sr), beat_sample(project, clip.fade_out, sr), j0, j1)
     if g is not None:
         seg = seg * g
-    return s0, seg
+    return s0 + j0, seg
 
 
 def render_track_dry(project: Project, track: Track, sr: int, n: int, base_dir: str | None) -> np.ndarray:
@@ -234,10 +267,13 @@ def render_track_dry(project: Project, track: Track, sr: int, n: int, base_dir: 
     if track.kind == "midi" and track.instrument is not None:
         inst = track.instrument
         for clip in track.clips:
-            ev = clip_note_events(project, clip, sr)
-            if not ev:
-                continue
-            y = synth.render_notes(inst.type, inst.params, ev, n, sr, carica, seed=hash_seed(track.id, clip.id))
+            if inst.type == "voice":
+                y = canto.render_clip(project, clip, inst.params, n, sr, hash_seed(track.id, clip.id))
+            else:
+                ev = clip_note_events(project, clip, sr)
+                if not ev:
+                    continue
+                y = synth.render_notes(inst.type, inst.params, ev, n, sr, carica, seed=hash_seed(track.id, clip.id))
             g = _db(clip.gain_db)
             if clip.fade_in or clip.fade_out:
                 s0 = beat_sample(project, clip.start, sr)
@@ -382,6 +418,66 @@ def _dry_key(project: Project, track: Track, sr: int, a: int, n: int, base_dir: 
     return hashlib.sha1(blob.encode()).hexdigest()
 
 
+# --------------------------------------------------------------------------
+# tracce intere gia' pronte (pre-render in background)
+# --------------------------------------------------------------------------
+
+# il suono a secco di ogni traccia per tutta la canzone, calcolato dopo ogni modifica da un thread
+# (``prepara``): la riproduzione a pezzi ne ritaglia un tratto invece di risintetizzare le note
+_PIENE: dict[str, np.ndarray] = {}
+_PIENE_MAX = 900_000_000
+
+
+def _chiave_piena(project: Project, track: Track, sr: int, base_dir: str | None) -> str:
+    return _dry_key(project, track, sr, -1, -1, base_dir)
+
+
+def _fine_traccia(project: Project, track: Track, sr: int) -> int:
+    fine = max((c.end for c in track.clips), default=0.0)
+    return beat_sample(project, fine, sr) + int(sr * synth._CODA_MAX_S)
+
+
+# il pre-render va a blocchi: una modifica nuova lo ferma entro un blocco, non a fine traccia
+# (stessi campioni del render intero). Farlo aspettare mentre si servono i pezzi e' peggio:
+# le tracce restano da risintetizzare piu' a lungo (misurato).
+PREPARA_BLOCCO_S = 6.0
+
+
+def prepara(project: Project, base_dir: str | None, sr: int | None = None, stop=None) -> int:
+    """Calcola (una volta per contenuto) il suono a secco intero delle tracce che non l'hanno.
+    ``stop()`` vero = arriva una modifica nuova: si smette, anche a meta' traccia.
+    Restituisce quante tracce ha fatto."""
+    sr = sr or project.sample_rate
+    fatte = 0
+    passo = max(1, int(PREPARA_BLOCCO_S * sr))
+    for t in project.tracks:
+        if stop and stop():
+            break
+        if t.kind == "bus" or not t.clips:
+            continue
+        k = _chiave_piena(project, t, sr, base_dir)
+        if k in _PIENE:
+            _PIENE[k] = _PIENE.pop(k)       # in fondo: usata di recente
+            continue
+        n = _fine_traccia(project, t, sr)
+        y = np.zeros((2, n), dtype=np.float32)
+        fermato = False
+        for a in range(0, n, passo):
+            if stop and stop():
+                fermato = True
+                break
+            m = min(passo, n - a)
+            y[:, a:a + m] = _dry_tratto(project, t, sr, a, m, base_dir)
+        if fermato:
+            break
+        peso = sum(v.nbytes for v in _PIENE.values())
+        while _PIENE and peso + y.nbytes > _PIENE_MAX:
+            peso -= _PIENE.pop(next(iter(_PIENE))).nbytes
+        _PIENE[k] = y
+        fatte += 1
+    return fatte
+
+
 def render_track_dry_window(project: Project, track: Track, sr: int, a: int, n: int,
                             base_dir: str | None) -> np.ndarray:
     """Il tratto [a, a+n) di ``render_track_dry``: stesse note, stessi semi, stesso suono."""
@@ -389,6 +485,20 @@ def render_track_dry_window(project: Project, track: Track, sr: int, a: int, n: 
     hit = _cache_get(k)
     if hit is not None:
         return hit
+    piena = _PIENE.get(_chiave_piena(project, track, sr, base_dir)) if track.kind != "bus" else None
+    if piena is not None:
+        out = np.zeros((2, n), dtype=np.float32)
+        m = min(n, piena.shape[-1] - a)
+        if m > 0:
+            out[:, :m] = piena[:, a:a + m]
+        return out
+    out = _dry_tratto(project, track, sr, a, n, base_dir)
+    _cache_put(k, out)
+    return out
+
+
+def _dry_tratto(project: Project, track: Track, sr: int, a: int, n: int, base_dir: str | None) -> np.ndarray:
+    """Il tratto [a, a+n) del suono a secco, risintetizzato (senza cache)."""
     out = np.zeros((2, n), dtype=np.float64)
     carica = _loader(project, base_dir, sr)
     fine = a + n
@@ -397,20 +507,27 @@ def render_track_dry_window(project: Project, track: Track, sr: int, a: int, n: 
         for clip in track.clips:
             s0c = beat_sample(project, clip.start, sr)
             s1c = beat_sample(project, clip.end, sr)
-            if s0c >= fine or s1c + int(sr * synth._CODA_MAX_S) < a:
+            # la voce comincia prima della clip: consonanti e respiro anticipano il battito
+            anticipo = int(sr * 0.5) if inst.type == "voice" else 0
+            if s0c - anticipo >= fine or s1c + int(sr * synth._CODA_MAX_S) < a:
                 continue
-            ev = clip_note_events(project, clip, sr)
-            if not ev:
-                continue
-            y = synth.render_notes(inst.type, inst.params, ev, n, sr, carica, seed=hash_seed(track.id, clip.id), start=a)
+            if inst.type == "voice":
+                y = canto.render_clip(project, clip, inst.params, n, sr, hash_seed(track.id, clip.id), start=a)
+            else:
+                ev = clip_note_events(project, clip, sr)
+                if not ev:
+                    continue
+                y = synth.render_notes(inst.type, inst.params, ev, n, sr, carica, seed=hash_seed(track.id, clip.id),
+                                       start=a)
             g = _db(clip.gain_db)
             if clip.fade_in or clip.fade_out:
-                f = _fade(max(0, s1c - s0c), beat_sample(project, clip.fade_in, sr), beat_sample(project, clip.fade_out, sr))
+                i0, i1 = max(a, s0c), min(fine, s1c)
+                f = _fade(max(0, s1c - s0c), beat_sample(project, clip.fade_in, sr), beat_sample(project, clip.fade_out, sr),
+                          i0 - s0c, i1 - s0c)
                 if f is not None and s1c > s0c:
                     y = y.astype(np.float64)
-                    i0, i1 = max(a, s0c), min(fine, s1c)
                     if i1 > i0:
-                        y[:, i0 - a:i1 - a] *= f[i0 - s0c:i1 - s0c]
+                        y[:, i0 - a:i1 - a] *= f
                     y[:, max(0, s1c - a):] = 0.0
             out += y * g
     elif track.kind == "audio":
@@ -419,16 +536,14 @@ def render_track_dry_window(project: Project, track: Track, sr: int, a: int, n: 
             s1c = beat_sample(project, clip.end, sr)
             if s0c >= fine or s1c <= a or clip.muted:
                 continue
-            r = _audio_clip(project, clip, sr, s1c + 1, carica)
+            r = _audio_clip(project, clip, sr, s1c + 1, carica, a, fine)
             if r is None:
                 continue
             s0, seg = r
             i0, i1 = max(a, s0), min(fine, s0 + seg.shape[-1])
             if i1 > i0:
                 out[:, i0 - a:i1 - a] += seg[:, i0 - s0:i1 - s0]
-    out = out.astype(np.float32)
-    _cache_put(k, out)
-    return out
+    return out.astype(np.float32)
 
 
 def render_window(project: Project, base_dir: str | None, start: int, length: int,

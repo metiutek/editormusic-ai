@@ -2,8 +2,10 @@
 // il browser li suona in coda con WebAudio. Parte subito e, se la canzone cambia mentre
 // suona, si rifanno solo i pezzi da qui in avanti.
 
-const CHUNK = 3.0        // secondi per pezzo
-const LOOKAHEAD = 4.0    // quanto audio tenere pronto davanti al cursore
+export const CHUNK = 3.0      // secondi per pezzo (la griglia: i pezzi cominciano e finiscono qui)
+const LOOKAHEAD = 8.0         // quanto audio tenere pronto davanti al cursore
+const MAX_PASSI = 4           // server lento: pezzi fino a 4 x CHUNK, il pre-roll pesa meno
+const PREROLL = 3.0           // render.PREROLL_S: il server rende anche questo, prima di ogni pezzo
 
 export class Player {
   constructor() {
@@ -28,7 +30,11 @@ export class Player {
     this.gen = 0              // cresce a ogni ripartenza o modifica: i pezzi vecchi si riconoscono
     this.pump = 0
     this.inflight = false
-    this.latenza = 0.3        // quanto ci mette il server a dare un pezzo (media mobile, s)
+    this.lentezza = 0.08      // secondi di calcolo del server per secondo renderizzato (media mobile)
+    this.passi = 1            // lunghezza dei pezzi, in CHUNK: cresce se il server non sta al passo
+    this.salti = 0            // quante volte si e' rimasti indietro e si e' saltato avanti
+    this.saltato = false      // il prossimo pezzo segue un salto: entra con una dissolvenza
+    this.dopoCambio = false
     this.songEnd = Infinity
     this.cursor = 0           // prossimo istante della canzone da chiedere
     this.cursorCtx = 0        // e quando deve suonare, nel tempo del contesto audio
@@ -167,10 +173,15 @@ export class Player {
     return this._ctx().decodeAudioData(await res.arrayBuffer())
   }
 
+  // quanto ci mettera' il server a dare `dur` secondi da `start` (rende anche il pre-roll)
+  _stima(dur, start = this.cursor) {
+    return 0.05 + this.lentezza * (dur + Math.min(PREROLL, Math.max(0, start)))
+  }
+
   // prossimo tratto da chiedere: fino alla griglia dei CHUNK, al loop o alla fine
-  _tratto(t) {
+  _tratto(t, passi = this.passi) {
     if (this.loop && t >= this.loop[1] - 1e-4) t = this.loop[0]
-    let fine = (Math.floor(t / CHUNK + 1e-6) + 1) * CHUNK
+    let fine = (Math.floor(t / CHUNK + 1e-6) + passi) * CHUNK
     if (fine - t < 0.5) fine += CHUNK                       // niente pezzi minuscoli
     if (this.loop && t < this.loop[1]) fine = Math.min(fine, this.loop[1])
     fine = Math.min(fine, this.songEnd)
@@ -218,19 +229,26 @@ export class Player {
         if (this.ctx.currentTime > this.cursorCtx + 0.05) { this.stop(true); this.offset = 0; this._changed() }
         return
       }
-      if (this.cursorCtx - this.ctx.currentTime > LOOKAHEAD) return
+      // dopo una modifica il primo pezzo e' corto: la modifica si sente prima
+      const passi = this.dopoCambio ? 1 : this.passi
+      // si chiede in anticipo almeno quanto il server ci mettera' a rispondere
+      const anticipo = Math.max(LOOKAHEAD, 1.5 * this._stima(passi * CHUNK) + 0.5)
+      if (this.cursorCtx - this.ctx.currentTime > anticipo) return
+      this._recupera(passi)
       const gen = this.gen
-      const [a, b] = this._tratto(this.cursor)
+      const [a, b] = this._tratto(this.cursor, passi)
       const c = this.cursorCtx
       const nuovo = this.dopoCambio
+      const sfuma = nuovo || this.saltato
+      this.saltato = false
       this.inflight = gen
       const t0 = performance.now()
       try {
         const buf = await this._pezzo(a, b - a)
-        this.latenza = 0.7 * this.latenza + 0.3 * (performance.now() - t0) / 1000
+        this._misura((performance.now() - t0) / 1000, a, b - a)
         if (gen !== this.gen || !this.playing) return
         if (nuovo) { this._taglia(Math.max(c, this.ctx.currentTime + 0.02)); this.dopoCambio = false }
-        this._metti(buf, a, c, nuovo)
+        this._metti(buf, a, c, sfuma)
         this.cursor = b
         this.cursorCtx = c + (b - a)
       } catch (e) {
@@ -242,6 +260,35 @@ export class Player {
     }
     this.pump = setInterval(giro, 40)
     giro()
+  }
+
+  // tempo del server per un pezzo: aggiorna la stima e la lunghezza dei pezzi. Se il server
+  // non sta al passo (calcolo vicino alla durata) i pezzi si allungano: il pre-roll fisso pesa
+  // meno e la riproduzione torna in tempo reale; quando e' di nuovo veloce si accorciano.
+  _misura(sec, start, dur) {
+    const fatto = dur + Math.min(PREROLL, Math.max(0, start))
+    this.lentezza = 0.6 * this.lentezza + 0.4 * (sec / Math.max(0.1, fatto))
+    const carico = sec / Math.max(0.1, dur)
+    if (carico > 0.5 && this.passi < MAX_PASSI) this.passi++
+    else if (carico < 0.15 && this.passi > 1) this.passi--
+  }
+
+  // il prossimo pezzo arriverebbe quando il suo inizio e' gia' passato: chiederlo farebbe
+  // restare indietro per sempre (pezzi suonati a meta' o per niente mentre il cursore va
+  // avanti). Si salta al punto in cui si sara' quando arriva, e da li' si riprende in tempo.
+  _recupera(passi) {
+    const ora = this.ctx.currentTime
+    const pronto = ora + this._stima(passi * CHUNK) + 0.03
+    if (this.cursorCtx >= pronto) return
+    let s = this.cursor + (pronto - this.cursorCtx)
+    if (this.loop && this.cursor <= this.loop[1] + 1e-4 && s >= this.loop[1]) {
+      const L = this.loop[1] - this.loop[0]
+      s = this.loop[0] + ((s - this.loop[0]) % L)
+    }
+    this.cursor = Math.min(s, this.songEnd)
+    this.cursorCtx = pronto
+    this.saltato = true
+    this.salti++
   }
 
   _fermaTutto() {
@@ -325,7 +372,7 @@ export class Player {
     this.rev = rev
     if (!this.playing || !this.pump) return
     this.gen++                                   // i pezzi in arrivo della versione vecchia si scartano
-    const at = this.ctx.currentTime + Math.min(0.6, Math.max(0.12, this.latenza * 1.3))
+    const at = this.ctx.currentTime + Math.min(0.8, Math.max(0.12, this._stima(CHUNK) * 1.3))
     let s = this.offset + (at - this.startedAt)
     if (this.loop && s > this.loop[1] && this.offset <= this.loop[1]) s = this.loop[0] + ((s - this.loop[0]) % (this.loop[1] - this.loop[0]))
     this.cursor = s

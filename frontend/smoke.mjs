@@ -31,7 +31,12 @@ const dom = new JSDOM(html.replace(/<script[^>]*src="[^"]*"[^>]*><\/script>/, ''
   url: 'http://127.0.0.1:8780/', pretendToBeVisual: true, runScripts: 'outside-only',
 })
 const w = dom.window
-w.fetch = async url => ({ ok: true, status: 200, text: async () => JSON.stringify(String(url).includes('/api/domanda') ? {} : stato) })
+const progetti = {
+  recent: [{ name: 'demo', path: '/tmp/demo.json', bpm: 100, key: 'A', mode: 'minor', tracks: 1, modified: 1, collection: { name: 'EP', path: '/tmp/EP' } }],
+  collections: [{ name: 'EP', path: '/tmp/EP', description: 'lo-fi', songs: 1 }], home: '/tmp', open: null,
+}
+const risposta = url => (url.includes('/api/domanda') ? {} : url.includes('/api/progetti') ? progetti : stato)
+w.fetch = async url => ({ ok: true, status: 200, text: async () => JSON.stringify(risposta(String(url))) })
 w.WebSocket = class { constructor() { setTimeout(() => {}, 0) } close() {} }
 w.ResizeObserver = class { observe() {} disconnect() {} }
 w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} })
@@ -61,5 +66,17 @@ assert.ok(w.document.querySelector('.clip .mininotes'), 'clip notes missing')
 w.document.querySelector('.clip').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }))
 await new Promise(r => setTimeout(r, 100))
 assert.ok(w.document.querySelector('.roll .note'), 'piano roll did not open')
+
+// la schermata dei progetti: recenti con la raccolta, raccolte, Esc torna alla canzone
+w.document.querySelector('button[title^="Projects"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }))
+await new Promise(r => setTimeout(r, 100))
+const pj = w.document.querySelector('.projects')
+assert.ok(pj, 'projects screen did not open')
+assert.ok(pj.querySelector('.pj-row.song')?.textContent.includes('demo'), 'recent song missing')
+assert.ok(pj.querySelector('.pj-card')?.textContent.includes('EP'), 'collection missing')
+w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+await new Promise(r => setTimeout(r, 50))
+assert.ok(!w.document.querySelector('.projects'), 'Esc did not close the projects screen')
+assert.deepEqual(errori, [])
 console.log('smoke ok')
 process.exit(0)

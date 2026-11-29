@@ -47,10 +47,15 @@ export function fmtTime(s) {
 }
 
 // note della clip ([nome, start, length, vel] come summary full) -> oggetti numerici
+// [altezza, inizio, durata, velocity(, sillaba, espressione)]: le note cantate portano la sillaba
 export function notesFromList(list) {
-  return (list || []).map(([p, start, length, velocity]) => ({ pitch: parsePitch(p), start, length, velocity }))
+  return (list || []).map(([p, start, length, velocity, lyric, expr]) => ({
+    pitch: parsePitch(p), start, length, velocity, ...(lyric ? { lyric } : {}), ...(expr ? { expr } : {}) }))
 }
-export const notesToList = notes => notes.map(n => [n.pitch, roundTo(n.start, 4), roundTo(n.length, 4), n.velocity])
+export const notesToList = notes => notes.map(n => {
+  const base = [n.pitch, roundTo(n.start, 4), roundTo(n.length, 4), n.velocity]
+  return n.expr ? [...base, n.lyric || 'a', n.expr] : n.lyric ? [...base, n.lyric] : base
+})
 
 // la nota sotto il cursore (beat, altezza)
 export function noteAt(notes, beat, pitch) {

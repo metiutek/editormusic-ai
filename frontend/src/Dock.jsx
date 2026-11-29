@@ -4,6 +4,7 @@
 // audio, rack di effetti a schede e sotto l'editor completo dell'effetto scelto.
 // La colonna di destra resta all'Assistant; tutto il resto della traccia sta qui.
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import FxPanel, { Knob } from './FxPanel.jsx'
 import Icon from './Icons.jsx'
 import { SectionInspector } from './Inspector.jsx'
@@ -177,15 +178,23 @@ function FxCard({ e, i, n, spec, sel, target, run, onSelect }) {
 
 function recenti() { try { return JSON.parse(localStorage.getItem('medit.fx.recent') || '[]') } catch { return [] } }
 
-function FxLibrary({ catalog, onPick, onClose }) {
+// la libreria si apre sopra tutto, accanto al pulsante: la striscia degli effetti scorre
+// in orizzontale e taglierebbe un popover messo dentro di lei
+function FxLibrary({ catalog, onPick, onClose, anchor }) {
   const [q, setQ] = useState('')
   const [g, setG] = useState('all')
   const rec = recenti()
   const ref = usePopover(true, onClose)
   const lista = (catalog || []).filter(e => (g === 'all' || (g === 'recent' ? rec.includes(e.name) : e.group === g)) &&
     (!q || (e.name + ' ' + fxName(e.name) + ' ' + e.desc).toLowerCase().includes(q.toLowerCase())))
-  return (
-    <div className="popover fx-library" ref={ref}>
+  const r = anchor?.getBoundingClientRect()
+  const W = 380, H = 330
+  const pos = r ? {
+    left: Math.max(8, Math.min(r.right + 8, window.innerWidth - W - 8)),
+    top: Math.max(8, Math.min(r.top, window.innerHeight - H - 8)),
+  } : {}
+  return createPortal(
+    <div className="popover fx-library" ref={ref} style={pos}>
       <input autoFocus placeholder="Search: reverb, EQ, tune, delay…" value={q} onChange={e => setQ(e.target.value)}
         onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && lista[0]) onPick(lista[0].name) }} />
       <div className="chips">
@@ -197,12 +206,12 @@ function FxLibrary({ catalog, onPick, onClose }) {
           <i /><b>{fxName(e.name)}</b><span>{e.desc}</span></button>)}
         {!lista.length && <p className="hint">Nothing found.</p>}
       </div>
-    </div>
-  )
+    </div>, document.body)
 }
 
 function Rack({ target, effects, catalog, run, sel, onSelect, project, player, revision }) {
   const [lib, setLib] = useState(false)
+  const addBtn = useRef(null)
   const byName = Object.fromEntries((catalog || []).map(e => [e.name, e]))
   const aggiungi = async name => {
     setLib(false)
@@ -218,8 +227,8 @@ function Rack({ target, effects, catalog, run, sel, onSelect, project, player, r
         {effects.map((e, i) => <FxCard key={i} e={e} i={i} n={effects.length} spec={byName[e.type]} sel={sel === i}
           target={target} run={run} onSelect={onSelect} />)}
         <div className="fx-add-wrap">
-          <button className="fx-add" onClick={() => setLib(!lib)}><Icon name="plus" size={16} /><span>Add effect</span></button>
-          {lib && <FxLibrary catalog={catalog} onPick={aggiungi} onClose={() => setLib(false)} />}
+          <button className="fx-add" ref={addBtn} onClick={() => setLib(!lib)}><Icon name="plus" size={16} /><span>Add effect</span></button>
+          {lib && <FxLibrary catalog={catalog} onPick={aggiungi} onClose={() => setLib(false)} anchor={addBtn.current} />}
         </div>
         <span className="rack-in" title="To the fader">OUT</span>
       </div>

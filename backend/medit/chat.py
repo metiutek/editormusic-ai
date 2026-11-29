@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import estensioni, llm, memoria
+from . import estensioni, llm, memoria, raccolte
 from . import mcp_server as ms
 
 SYSTEM = """Sei l'assistente musicale dentro medit, un editor musicale (DAW) non distruttivo.
@@ -60,7 +60,7 @@ SENZA_LOCK = {"ask_user", "preview", "analyze_mix", "analyze_audio", "review_son
               "music_reference", "snapshots", "compare_versions", "system_info",
               "use_skill", "read_skill_file", "list_skills", "ai_status", "ai_services", "voice_models",
               # lavorano minuti: lo Store prende il suo lucchetto solo per scrivere il risultato
-              "generate_song", "generate_audio", "separate_stems", "audio_to_midi", "convert_voice",
+              "generate_song", "generate_audio", "generate_vocals", "separate_stems", "audio_to_midi", "convert_voice",
               "voice_cover", "stem_models", "applio_ui"}
 
 
@@ -213,6 +213,11 @@ def run(store: Any, stato_chat: dict, question: str, refs: list[dict] | None = N
     if ricordi and ricordi != stato_chat.get("memoria_inviata"):
         testi.append(ricordi)
         stato_chat["memoria_inviata"] = ricordi
+    # la raccolta della canzone (album, artista, cliente): descrizione e memoria comuni
+    comune = raccolte.contesto(store.path)
+    if comune and comune != stato_chat.get("raccolta_inviata"):
+        testi.append(comune)
+        stato_chat["raccolta_inviata"] = comune
     tools: list[dict] = []
     if p["tipo"] != "claude_code":
         tools = build_tools()

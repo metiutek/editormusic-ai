@@ -1,10 +1,26 @@
 // Finestre: nuova canzone, apri/importa (sfoglia il disco), esporta, domande dell'assistente.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 
+// Esc chiude solo la finestra in cima: l'ultima .modal-bg nel documento (una finestra aperta
+// da un'altra le sta dentro, quindi dopo). Ognuna tiene sul suo elemento come chiudersi.
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return
+    const tutte = document.querySelectorAll('.modal-bg')
+    const cima = tutte[tutte.length - 1]
+    if (!cima?.mediTChiudi) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    cima.mediTChiudi()
+  })
+}
+
 export function Modal({ title, onClose, children }) {
+  const bg = useRef(null)
+  useEffect(() => { if (bg.current) bg.current.mediTChiudi = onClose })
   return (
-    <div className="modal-bg" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-bg" ref={bg} onMouseDown={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-label={title}>
         <div className="modal-head"><b>{title}</b><button className="icon-btn" onClick={onClose}>✕</button></div>
         {children}
@@ -15,13 +31,16 @@ export function Modal({ title, onClose, children }) {
 
 const KEYS = ['C', 'C#', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B']
 
-export function NewSong({ modes, home, onCreate, onClose }) {
-  const [f, setF] = useState({ name: 'untitled', bpm: 120, key: 'C', mode: 'major', ts: '4/4', path: '' })
+export function NewSong({ modes, home, collections, collection = '', onCreate, onClose }) {
+  const [f, setF] = useState({ name: 'untitled', bpm: 120, key: 'C', mode: 'major', ts: '4/4', path: '', collection })
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
   const crea = () => {
     const [a, b] = f.ts.split('/').map(Number)
     const path = f.path.trim() || null
-    onCreate({ name: f.name, bpm: Number(f.bpm), key: f.key, mode: f.mode, time_sig: [a, b],
+    const base = { name: f.name, bpm: Number(f.bpm), key: f.key, mode: f.mode, time_sig: [a, b] }
+    // in una raccolta la canzone va nella sua cartella dentro la raccolta
+    if (f.collection) return onCreate({ ...base, collection: f.collection })
+    onCreate({ ...base,
       path: path && !path.toLowerCase().endsWith('.json') ? `${path.replace(/[\\/]$/, '')}/${f.name || 'song'}.json` : path })
   }
   return (
@@ -33,8 +52,12 @@ export function NewSong({ modes, home, onCreate, onClose }) {
         <label className="field"><span>Mode</span><select value={f.mode} onChange={e => set('mode', e.target.value)}>{(modes || ['major', 'minor']).map(m => <option key={m}>{m}</option>)}</select></label>
         <label className="field"><span>Time signature</span><select value={f.ts} onChange={e => set('ts', e.target.value)}>{['4/4', '3/4', '6/8', '2/4', '5/4', '7/8', '12/8'].map(t => <option key={t}>{t}</option>)}</select></label>
       </div>
-      <label className="field wide"><span>Save in (folder or .json file; empty = decide later)</span>
-        <input placeholder={home} value={f.path} onChange={e => set('path', e.target.value)} /></label>
+      {collections?.length > 0 && <label className="field wide"><span>Collection</span>
+        <select value={f.collection} onChange={e => set('collection', e.target.value)}>
+          <option value="">none</option>
+          {collections.map(c => <option key={c.path} value={c.path}>{c.name}</option>)}</select></label>}
+      {!f.collection && <label className="field wide"><span>Save in (folder or .json file; empty = decide later)</span>
+        <input placeholder={home} value={f.path} onChange={e => set('path', e.target.value)} /></label>}
       <div className="modal-foot">
         <button onClick={onClose}>Cancel</button>
         <button className="primary" onClick={crea}>Create</button>
@@ -53,12 +76,15 @@ export function Browse({ mode, home, onPick, onClose }) {
   useEffect(() => { go(home) }, [])
   const click = f => {
     if (f.dir) return go(f.path)
+    if (mode === 'folder') return
     if (mode === 'open') return onPick([f.path])
     if (f.kind !== 'doc') setChosen(c => c.includes(f.path) ? c.filter(x => x !== f.path) : [...c, f.path])
   }
   const icona = f => f.dir ? '📁' : f.kind === 'doc' ? '📄' : f.kind === 'midi' ? '🎹' : '🎵'
+  const voci = (dir?.entries || []).filter(f => mode !== 'folder' || f.dir)
+  const titolo = { open: 'Open a song, an audio file or a MIDI file', folder: 'Choose a folder' }[mode] || 'Import audio or MIDI'
   return (
-    <Modal title={mode === 'open' ? 'Open a song, an audio file or a MIDI file' : 'Import audio or MIDI'} onClose={onClose}>
+    <Modal title={titolo} onClose={onClose}>
       <div className="row">
         <input className="grow" value={dir?.path || ''} onChange={e => setDir(d => ({ ...d, path: e.target.value }))}
           onKeyDown={e => e.key === 'Enter' && go(e.target.value)} />
@@ -67,13 +93,18 @@ export function Browse({ mode, home, onPick, onClose }) {
       </div>
       {err && <p className="warn">{err}</p>}
       <div className="files">
-        {dir?.entries?.map(f => (
+        {voci.map(f => (
           <div key={f.path} className={'file' + (chosen.includes(f.path) ? ' sel' : '') + (f.dir ? ' dir' : '')}
             onClick={() => click(f)} onDoubleClick={() => !f.dir && onPick([f.path])}>
             <span>{icona(f)}</span> {f.name}
           </div>))}
-        {dir && !dir.entries.length && <p className="hint">No songs, audio or MIDI files here.</p>}
+        {dir && !voci.length && <p className="hint">{mode === 'folder' ? 'No folders inside.' : 'No songs, audio or MIDI files here.'}</p>}
       </div>
+      {mode === 'folder' && <div className="modal-foot">
+        <span className="hint ellipsis">{dir?.path}</span>
+        <button onClick={onClose}>Cancel</button>
+        <button className="primary" disabled={!dir?.path} onClick={() => onPick([dir.path])}>Choose this folder</button>
+      </div>}
       {mode === 'import' && <div className="modal-foot">
         <span className="hint">{chosen.length} selected · they go on new tracks at the playhead</span>
         <button onClick={onClose}>Cancel</button>

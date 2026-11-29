@@ -55,8 +55,13 @@ SAMPLER_DEFAULTS = {
     "asset": None, "root": 60, "one_shot": False, "attack": 0.002, "release": 0.15, "gain_db": 0.0,
     "start": 0.0, "end": 0.0, "velocity_sens": 0.6, "map": {}, "octave": 0,
 }
+# la voce che canta (canto.py): le sillabe stanno sulle note, qui il timbro e il motore
+VOICE_DEFAULTS = {"engine": "auto", "language": "it", "low": 48, "high": 67, "gender": 0.0, "brightness": 0.5,
+                  "breath": 0.15, "breaths": 0.5, "vibrato": 25.0, "vibrato_rate": 5.5, "vibrato_delay": 0.25,
+                  "portamento": 0.08, "consonants": 1.0, "transpose": 0.0, "voicebank": "", "quality": 10, "gain_db": 0.0}
+
 DEFAULTS = {"synth": SYNTH_DEFAULTS, "fm": FM_DEFAULTS, "pluck": PLUCK_DEFAULTS, "drums": DRUM_DEFAULTS,
-            "sampler": SAMPLER_DEFAULTS}
+            "sampler": SAMPLER_DEFAULTS, "voice": VOICE_DEFAULTS}
 
 # descrizioni brevi dei parametri, per la UI e per l'agente
 PARAM_DOCS = {
@@ -104,6 +109,17 @@ PARAM_DOCS = {
         "gain_db": "output level", "start": "start inside the sample s", "end": "end inside the sample s (0 = end)",
         "velocity_sens": "0-1", "map": "drum-kit mode: {\"36\": asset_id, \"38\": asset_id, ...}",
         "octave": "octaves",
+    },
+    "voice": {
+        "engine": "who sings: auto (the installed singing engine, else the guide), diffsinger, guide (built in, rough)",
+        "language": "it, en…", "quality": "diffusion steps of the singing engine (6 fast … 20 best)",
+        "low": "lowest comfortable MIDI note (auto melodies stay inside)", "high": "highest comfortable MIDI note",
+        "gender": "-1 deeper … +1 lighter (formants)", "brightness": "0 dark … 1 bright",
+        "breath": "breathiness of the tone 0-1", "breaths": "audible breaths before phrases 0-1",
+        "vibrato": "vibrato depth in cents on long notes", "vibrato_rate": "Hz",
+        "vibrato_delay": "s before the vibrato starts", "portamento": "glide time between notes s",
+        "consonants": "consonant length x", "transpose": "semitones (render only)",
+        "voicebank": "voice of the engine (engines with several voices)", "gain_db": "output level",
     },
 }
 
@@ -644,6 +660,9 @@ def render_notes(kind: str, params: dict, notes: list[tuple[int, int, float, int
     renderizzato cosi' e' identico allo stesso tratto del render completo (stessi semi).
     Le note che sforano la fine vengono troncate.
     """
+    if kind == "voice":
+        from . import canto   # qui dentro: canto usa synth
+        return canto.render_note_semplici(params, notes, length, sr, seed, start)
     coda = int(sr * _CODA_MAX_S)
     p = merged(kind, params)
     pk = json.dumps(p, sort_keys=True, default=str)

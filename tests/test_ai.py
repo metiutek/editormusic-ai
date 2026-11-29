@@ -396,3 +396,17 @@ def test_uvr_partial_output_is_not_reused(store, tone_wav, tmp_path, monkeypatch
     shutil.copyfile(tone_wav, cartella / "x_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav")
     s = store.separate_stems(r["id"])
     assert len(comandi) == 1 and {x["stem"] for x in s["stems"]} == {"Vocals", "Instrumental"}
+
+
+def test_controllo_dei_servizi_spenti_e_rapido():
+    # all'apertura della UI si chiede chi c'e': una porta chiusa deve rispondere subito, non dopo
+    # i secondi che Windows impiega a rinunciare a un HTTP verso localhost
+    import socket
+    import time
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        porta = s.getsockname()[1]
+    t = time.time()
+    assert voce.ui_attiva(porta) is False and voce.porta_aperta(porta) is False
+    assert time.time() - t < 1.0

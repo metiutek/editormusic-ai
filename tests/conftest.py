@@ -22,12 +22,17 @@ def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIT_HOME_CLAUDE", str(tmp_path / "claude_home"))
     monkeypatch.setenv("MEDIT_CLAUDE_JSON", str(tmp_path / "claude.json"))
     monkeypatch.setenv("MEDIT_CLAUDE_DESKTOP", str(tmp_path / "claude_desktop.json"))
-    # IA: ComfyUI "spento", niente Applio ne' Demucs veri, niente chiavi dell'utente
+    # IA: ComfyUI "spento", niente Applio, Demucs, UVR o ACE-Step veri, niente chiavi dell'utente
     monkeypatch.setenv("MEDIT_COMFY_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("MEDIT_APPLIO", str(tmp_path / "no_applio"))
     monkeypatch.setenv("MEDIT_DEMUCS_PYTHON", str(tmp_path / "no_python.exe"))
     monkeypatch.setenv("MEDIT_UVR_PYTHON", str(tmp_path / "no_uvr_python.exe"))
     monkeypatch.setenv("MEDIT_UVR_MODELS", str(tmp_path / "no_uvr_models"))
+    monkeypatch.setenv("MEDIT_ACESTEP_PYTHON", str(tmp_path / "no_acestep_python.exe"))
+    monkeypatch.setenv("MEDIT_SINGER_PYTHON", str(tmp_path / "no_singer_python.exe"))
+    monkeypatch.setenv("MEDIT_SINGERS", str(tmp_path / "no_singers"))
+    monkeypatch.setenv("MEDIT_PRERENDER", "0")   # niente thread di pre-render fra un test e l'altro
+    monkeypatch.delenv("MEDIT_ACESTEP_ROOT", raising=False)
     for k in ("ELEVENLABS_API_KEY", "REPLICATE_API_TOKEN"):
         monkeypatch.delenv(k, raising=False)
     render.clear_cache()

@@ -1,8 +1,36 @@
 // Comporre a mano con gli stessi generatori dell'agente: forma, accordi, batteria,
-// basso, arpeggi, melodia. Ogni pulsante e' una operazione di Store.
-import { useState } from 'react'
+// basso, arpeggi, melodia, voce che canta. Ogni pulsante e' una operazione di Store.
+import { useEffect, useRef, useState } from 'react'
+import { api } from './api.js'
 import Icon from './Icons.jsx'
 import { FORMS } from './util.js'
+
+// il motore di canto: se manca, si installa da qui (ambiente con onnxruntime + voicebank Chiaki)
+function Cantante() {
+  const [st, setSt] = useState(null)
+  const [err, setErr] = useState('')
+  const timer = useRef(null)
+  const leggi = () => api('/api/singer').then(r => { setSt(r); if (!r.job.running) clearInterval(timer.current) }).catch(e => setErr(e.message))
+  useEffect(() => { leggi(); return () => clearInterval(timer.current) }, [])
+  const installa = async () => {
+    setErr('')
+    try { setSt(await api('/api/singer/install', { body: {} })); clearInterval(timer.current); timer.current = setInterval(leggi, 1500) } catch (e) { setErr(e.message) }
+  }
+  if (!st) return null
+  if (st.ok && !st.job.running) return <p className="hint">Voice: {st.voicebanks.join(', ')} (natural singing). Credit your songs: “Vocal: Chiaki”.</p>
+  return (
+    <div className="ai-services">
+      {!st.job.running && <>
+        <p className="hint">Now singing with the built-in guide voice (rough). For a natural voice medit installs a small engine
+          (~60 MB) and the Chiaki voicebank (~450 MB) from its official page: {st.terms}.</p>
+        <button onClick={installa}>Install the singing voice</button>
+      </>}
+      {st.job.running && <p className="busy">Installing… you can keep working</p>}
+      {st.job.log?.length > 0 && <pre className="ai-log">{st.job.log.slice(-8).join('\n')}</pre>}
+      {(st.job.error || err) && <p className="warn">{st.job.error || err}</p>}
+    </div>
+  )
+}
 
 function F({ label, children }) {
   return <label className="field"><span>{label}</span>{children}</label>
@@ -24,6 +52,8 @@ export default function Compose({ project, catalog, run, playheadBar, selectedTr
   const [rate, setRate] = useState(0.25)
   const [melody, setMelody] = useState('E5:1 D5:0.5 C5:0.5 A4:2 r:1 C5:1 D5:1 E5:2')
   const [form, setForm] = useState('Pop song')
+  const [canto, setCanto] = useState('')
+  const [voce, setVoce] = useState('male voice')
   const suoni = cat => (catalog.sounds || []).filter(s => !cat || cat.includes(s.category)).map(s => s.name)
   const dove = { bar: Number(bar), bars: Number(bars) }
   const midiSel = selectedTrack && selectedTrack.kind === 'midi' ? selectedTrack : null
@@ -102,6 +132,22 @@ export default function Compose({ project, catalog, run, playheadBar, selectedTr
         <textarea rows={3} value={melody} onChange={e => setMelody(e.target.value)} />
         <p className="hint">note:beats · r = rest · [C4 E4 G4]:2 = chord · ! accent · ~ tie</p>
         <button onClick={() => run('add_melody', { melody, bar: Number(bar), ...traccia('lead') })}>Add melody</button>
+      </section>
+
+      <section>
+        <h4><Icon name="music" size={13} /> Sing</h4>
+        <p className="hint">A voice that sings on the backing, in time. Empty = it sings the lyrics of the sections with
+          a melody made on the chords. Or one phrase per line: <code>bar | lyrics | notes</code> (notes optional).</p>
+        <textarea rows={4} value={canto} onChange={e => setCanto(e.target.value)}
+          placeholder={'9 | Sot-to_il cie-lo ne-ro | E4:.5 E4 G4 A4:1 G4:.5 E4:1.5\n11 | cam-mi-no da so-lo'} />
+        <p className="hint">- syllables · _ two words on one note · * hold the vowel · v vibrato · / slide · ' breath ·
+          double-click a note in the piano roll to change its syllable</p>
+        <div className="row">
+          <select className="grow" value={voce} onChange={e => setVoce(e.target.value)}>
+            {suoni(['voice']).map(s => <option key={s}>{s}</option>)}</select>
+          <button className="primary" onClick={() => run('sing', { voice: voce, ...(canto.trim() ? { text: canto } : { bar: Number(bar), bars: Number(bars) }) })}>Sing</button>
+        </div>
+        <Cantante />
       </section>
     </div>
   )

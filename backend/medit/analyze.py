@@ -334,6 +334,54 @@ def detect_key(x: np.ndarray, sr: int) -> dict:
     return {"key": nomi[r], "mode": mode, "confidence": round(float(np.clip((k - secondo) * 5 + k * 0.5, 0, 1)), 2)}
 
 
+_ACCORDI = (("", (0, 4, 7), 0.0), ("m", (0, 3, 7), 0.0), ("dim", (0, 3, 6), 0.08), ("7", (0, 4, 7, 10), 0.06),
+            ("m7", (0, 3, 7, 10), 0.06), ("maj7", (0, 4, 7, 11), 0.07), ("sus4", (0, 5, 7), 0.08),
+            ("sus2", (0, 2, 7), 0.09))
+
+
+def detect_chord(pesi: np.ndarray, basso: int | None = None) -> tuple[str, list[int]] | None:
+    """L'accordo che spiega meglio un istogramma di 12 pitch class (``basso`` = la nota piu'
+    grave, se nota). Restituisce (nome, pitch class con la fondamentale per prima) o None."""
+    w = np.asarray(pesi, dtype=np.float64)
+    tot = w.sum()
+    if tot <= 1e-9:
+        return None
+    w = w / tot
+    best = None
+    for r in range(12):
+        for suff, iv, pen in _ACCORDI:
+            pcs = [(r + i) % 12 for i in iv]
+            dentro = w[pcs].sum()
+            s = dentro - 0.6 * (1 - dentro) - pen + (0.06 if basso is not None and basso % 12 == r else 0.0)
+            # la terza (o la quarta/seconda dei sus) deve esserci davvero
+            if w[pcs[1]] < 0.04:
+                s -= 0.2
+            if best is None or s > best[0]:
+                best = (s, r, suff, pcs)
+    s, r, suff, pcs = best
+    if s < 0.05:
+        return None
+    return theory.NOTE_NAMES[r] + suff, pcs
+
+
+def chroma_bande(x: np.ndarray, sr: int) -> np.ndarray:
+    """Cromagramma di un pezzo corto (mezza battuta): finestre piu' piccole di ``chroma``."""
+    m = np.asarray(x, dtype=np.float64).mean(axis=0) if np.ndim(x) > 1 else np.asarray(x, dtype=np.float64)
+    nfft = 4096
+    if len(m) < nfft:
+        return np.zeros(12)
+    hop = 2048
+    win = np.hanning(nfft)
+    f = np.fft.rfftfreq(nfft, 1 / sr)
+    ok = (f > 60) & (f < 1800)
+    pc = (np.round(12 * np.log2(f[ok] / 440.0)) + 69).astype(int) % 12
+    c = np.zeros(12)
+    for i in range(0, len(m) - nfft, hop):
+        mag = np.abs(np.fft.rfft(m[i:i + nfft] * win))[ok]
+        c += np.bincount(pc, weights=mag, minlength=12)
+    return c
+
+
 # --------------------------------------------------------------------------
 # revisione della canzone
 # --------------------------------------------------------------------------

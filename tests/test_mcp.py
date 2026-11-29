@@ -84,3 +84,23 @@ def test_memory_tools(song):
     assert "140" in ms.memory()["testo"]
     ms.forget("140")
     assert "140" not in ms.memory()["testo"]
+
+
+def test_raccolte_da_mcp(tmp_path):
+    # una canzone nuova dentro una raccolta riceve descrizione e memoria comuni; remember con
+    # scope="collection" scrive nella memoria della raccolta, non in quella di tutti
+    ms._current[0] = None
+    ms._stores.clear()
+    c = ms.collection_create("Night EP", "slow synthwave, female vocals", str(tmp_path / "Night EP"))
+    out = ms.project_create(name="Uno", bpm=90, collection="Night EP")
+    assert ms._current[0].path.endswith("Uno.json") and "synthwave" in out["raccolta"]
+    ms.remember("pads always through the plate bus", "mix", scope="collection")
+    assert "plate bus" in ms.memory(scope="collection")["testo"]
+    assert "plate bus" not in ms.memory()["testo"]
+    p = ms.projects()
+    assert p["recent"][0]["name"] == "Uno" and p["recent"][0]["collection"] == "Night EP"
+    assert [s["name"] for s in ms.projects("Night EP")["songs"]] == ["Uno"]
+    assert ms.project_open(ms._current[0].path)["raccolta"].count("plate bus") == 1
+    ms.forget("plate", scope="collection")
+    assert "plate bus" not in ms.memory(scope="collection")["testo"]
+    assert c["name"] == "Night EP"

@@ -129,3 +129,55 @@ def test_overlapping_take_goes_on_a_new_track_below(client):
     # niente sovrapposizione: stessa traccia
     r = client.post("/api/record", files={"file": ("take.wav", _wav(1.0), "audio/wav")}, data={"bar": "5", "track": v})
     assert len(r.json()["project"]["tracks"][0]["clips"]) == 2
+
+
+def test_il_primo_pezzo_non_rilancia_il_prerender(client, monkeypatch):
+    # la frequenza del play e' quella della canzone: niente pre-render rifatto da capo
+    client.post("/api/op/add_drums", json={"genre": "pop", "bars": 1})
+    api.S.sr_play = None
+    chiamate = []
+    monkeypatch.setattr(api.S, "prerender", lambda: chiamate.append(1))
+    assert client.get("/api/chunk?start=0&dur=0.5").status_code == 200
+    assert chiamate == []
+    assert client.get("/api/chunk?start=0&dur=0.5&sr=22050").status_code == 200
+    assert chiamate == [1]
+
+
+def test_progetti_e_raccolte_dalla_ui(client, tmp_path):
+    # la schermata dei progetti: raccolta nuova, canzone dentro, rinomina della canzone aperta,
+    # cestino e ripristino. La canzone aperta segue i suoi file.
+    r = client.post("/api/raccolte", json={"name": "EP", "folder": str(tmp_path / "EP"), "description": "lo-fi"})
+    assert r.status_code == 200 and r.json()["collections"][0]["name"] == "EP"
+    r = client.post("/api/raccolta/canzone", json={"collection": str(tmp_path / "EP"), "bpm": 85})
+    assert r.status_code == 200
+    path = r.json()["path"]
+    assert path.endswith(("Song 1.json")) and r.json()["project"]["bpm"] == 85
+    client.post("/api/op/add_drums", json={"genre": "pop", "bars": 1})
+    r = client.post("/api/progetti/rinomina", json={"path": path, "name": "Rain"})
+    assert r.status_code == 200, r.text
+    nuovo = r.json()["result"]["path"]
+    assert nuovo.endswith(("Rain.json")) and client.get("/api/project").json()["path"] == nuovo
+    assert client.get("/api/project").json()["project"]["name"] == "Rain"
+    assert [s["name"] for s in client.get("/api/progetti").json()["recent"]][:1] == ["Rain"]
+    info = client.get("/api/raccolta", params={"path": str(tmp_path / "EP")}).json()
+    assert [s["name"] for s in info["songs"]] == ["Rain"] and info["description"] == "lo-fi"
+    r = client.post("/api/raccolta/modifica", json={"path": str(tmp_path / "EP"), "memory": "# x\n\n## mix\n- dusty drums\n"})
+    assert r.status_code == 200
+    from medit import raccolte
+    assert "dusty drums" in raccolte.contesto(nuovo)
+    # eliminare la canzone aperta: l'editor passa a una canzone nuova, il ripristino la riporta
+    r = client.post("/api/progetti/elimina", json={"path": nuovo})
+    assert r.status_code == 200 and r.json()["path"] is None
+    voce = client.get("/api/progetti/cestino").json()[0]
+    assert voce["name"] == "Rain"
+    r = client.post("/api/progetti/cestino/ripristina", json={"id": voce["id"]})
+    assert r.status_code == 200 and r.json()["result"]["path"] == nuovo
+    assert client.post("/api/progetti/rinomina", json={"path": str(tmp_path / "nope.json"), "name": "x"}).status_code == 400
+
+
+def test_sfoglia_nasconde_i_file_compagni(client, tmp_path):
+    (tmp_path / "a.json").write_text('{"tracks": []}', encoding="utf-8")
+    (tmp_path / "a.chat.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "a.versions").mkdir()
+    nomi = [e["name"] for e in client.get("/api/browse", params={"path": str(tmp_path)}).json()["entries"]]
+    assert "a.json" in nomi and "a.chat.json" not in nomi and "a.versions" not in nomi

@@ -13,7 +13,7 @@
   <a href="https://github.com/metiutek/editormusic-ai/actions/workflows/ci.yml"><img src="https://github.com/metiutek/editormusic-ai/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://pypi.org/project/medit-mcp/"><img src="https://img.shields.io/pypi/v/medit-mcp.svg?style=flat-square" alt="PyPI version"/></a>
   <a href="https://pypi.org/project/medit-mcp/"><img src="https://img.shields.io/pypi/pyversions/medit-mcp.svg?style=flat-square" alt="Python versions"/></a>
-  <img src="https://img.shields.io/badge/MCP%20tools-95-blueviolet?style=flat-square" alt="95 MCP tools"/>
+  <img src="https://img.shields.io/badge/MCP%20tools-100-blueviolet?style=flat-square" alt="100 MCP tools"/>
   <a href="https://glama.ai/mcp/servers/metiutek/editormusic-ai"><img src="https://glama.ai/mcp/servers/metiutek/editormusic-ai/badges/score.svg" alt="medit MCP server on Glama"/></a>
   <img src="https://img.shields.io/badge/runs-100%25%20local-brightgreen?style=flat-square" alt="Runs locally"/>
   <a href="https://github.com/metiutek/editormusic-ai/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"/></a>
@@ -44,7 +44,8 @@ the buttons, the built-in assistant and any MCP agent call the exact same operat
 - 🧠 **Knows music theory** — roman numerals, voice leading, scales, 14 drum genres, 10 chord and 9 bass styles.
 - 👂 **The agent "listens" by measuring** — LUFS, true peak, spectrum, piano-roll images and a song review.
 - 🎙️ **Records and tunes your voice** — mic recording, Auto-Tune, vocal chains, your own RVC voice model.
-- 🤖 **Generative AI, local or cloud** — whole sung songs (ACE-Step), loops (Stable Audio), stems (UVR/Demucs).
+- 🎤 **A voice that sings your lyrics** — `sing` puts a voice on the backing, in time, on the exact notes the agent writes (or on a melody medit composes on the chords). Syllables, consonant timing, vibrato and breaths are automatic; every syllable sits on a note you can edit in the piano roll.
+- 🤖 **Generative AI, local or cloud** — text to music (whole sung songs, ACE-Step), text to sing (a voice sung over your own backing track), loops (Stable Audio), stems (UVR/Demucs). No ComfyUI required: medit installs ACE-Step itself.
 - 🔒 **Runs on your machine** — no subscription, no upload, no watermark. MIT licensed.
 
 ## Install — 3 steps
@@ -111,6 +112,7 @@ Under the hood the agent follows the same path a producer would:
 
 ```
 project_create(bpm, key) → structure → add_drums / add_chords / add_bassline / add_melody
+  → backing_map + sing (the vocal)
   → set_instrument / add_effect / add_bus + set_send → preview + analyze_mix
   → review_song → balance_mix / auto_master → export_audio
 ```
@@ -120,20 +122,22 @@ project_create(bpm, key) → structure → add_drums / add_chords / add_bassline
 | | |
 |---|---|
 | **Composition engine** | Chords from symbols or roman numerals (`vi IV I V`, `ii7 V7 Imaj7`, `i bVI bIII bVII`) with keyboard-player voice leading; 10 chord styles, 9 bass styles, arpeggiator, 14 drum genres with fills and swing; melodies in a text notation (`E5:1 D5:0.5 r:1 [C4 E4 G4]:2`); song structure with lyrics per section. |
+| **Singing voice** | `sing`: one line per phrase, `9 \| Sot-to_il cie-lo \| E4:.5 E4 G4 A4:1` (or just the lyrics: medit composes the melody on the chords). Italian syllables and stress, sinalefe, melisma, consonants before the beat, legato, vibrato on long notes, breaths. `backing_map` reads key, sections and chords of the backing (MIDI or audio) in a few lines. The report lists only what is off, and fixing a line re-renders only that phrase. A natural voice with `medit singer install` (DiffSinger engine + the free Chiaki voicebank, ~500 MB, credit "Vocal: Chiaki"), faster than real time even on CPU; without it a built-in guide voice sketches the part. |
 | **Built-in instruments** | 31 sounds — piano, e-piano, organ, pads, strings, supersaw, 808, reese, acid, guitars, harp, 5 drum kits — subtractive (PolyBLEP), FM and Karplus-Strong synthesis in numpy, levels calibrated in LUFS. Plus a sampler for your own files. |
 | **Mixing & mastering** | 31 effects (Auto-Tune, pitch shift, parametric and 10-band graphic EQ, compressor, multiband, transient shaper, de-esser, true-peak limiter, convolution reverb, tempo-synced delay, doubler, chorus, phaser, exciter, saturation, lo-fi…), 22 ready chains, buses and sends, automation, `balance_mix` gain staging, `auto_master` to -14 LUFS / -1 dBTP. |
 | **Analysis the agent can read** | `preview` returns arrangement, piano roll or spectrogram as an image; `analyze_mix` gives LUFS (BS.1770), true peak, band balance and stereo; `review_song` flags clipping, mud, harshness, notes out of key, bass in the wrong register — each with the tool that fixes it. |
 | **Vocal recording** | Press R: the song plays and the mic records from the playhead, latency compensated, with metronome, count-in and lyrics view. One click adds Auto-Tune (natural or hard), a pop vocal chain or a double. |
 | **Your files** | Import WAV, MP3, FLAC, OGG, AIFF (m4a and video with ffmpeg) with BPM and key detection; import/export MIDI; export mixdown and stems. |
-| **Generative AI** | `generate_song` — a whole sung song from a style and your lyrics (ACE-Step 1.5 in ComfyUI, or ElevenLabs Music); `generate_audio` — loops and effects N bars long (Stable Audio, Replicate); `separate_stems` — vocals/drums/bass with your **Ultimate Vocal Remover** models or Demucs; `audio_to_midi` — humming or beatbox to notes; `convert_voice` / `voice_cover` — re-sing with **your own voice model** (Applio RVC). Everything lands on new tracks. |
+| **Generative AI** | `generate_song` — a whole sung song from a style and your lyrics (ACE-Step 1.5 in ComfyUI or installed by medit, or ElevenLabs Music); `generate_vocals` — **text to sing**: a vocal (or a guitar, bass, drums… part) generated over a backing you already have, the song or an audio clip; `generate_audio` — loops and effects N bars long (Stable Audio, Replicate); `separate_stems` — vocals/drums/bass with your **Ultimate Vocal Remover** models or Demucs; `audio_to_midi` — humming or beatbox to notes; `convert_voice` / `voice_cover` — re-sing with **your own voice model** (Applio RVC). Everything lands on new tracks. |
 | **Memory** | Preferences shared across songs, clickable questions in the editor, versions to compare, a chat saved next to each song. |
+| **Projects** | A start screen with recent songs; collections (an album, an EP, an artist, a client) with their own description and memory the assistant reads in every song; rename, duplicate, move and delete songs, with a 30-day trash. |
 
 ## How it compares
 
 | | medit | AI song generators | Classic DAWs |
 |---|---|---|---|
 | Editable result (notes, tracks, effects) | ✅ | ❌ one audio file | ✅ |
-| An AI agent does the work | ✅ 95 MCP tools | ✅ prompt only | ❌ |
+| An AI agent does the work | ✅ 100 MCP tools | ✅ prompt only | ❌ |
 | Mix & master to a loudness target | ✅ automatic + manual | ❌ | manual |
 | Runs locally, no subscription | ✅ | ❌ | depends |
 | Open source | ✅ MIT | ❌ | rarely |
@@ -144,10 +148,14 @@ project_create(bpm, key) → structure → add_drums / add_chords / add_bassline
 are optional and use your own key.
 
 **Can Claude (or ChatGPT, Cursor, Codex) make music with it?** Yes — any client that speaks the
-Model Context Protocol gets 95 tools: compose, arrange, mix, master, analyze and export.
+Model Context Protocol gets 98 tools: compose, arrange, mix, master, analyze and export.
 
 **Does it need a GPU?** No. The DAW, synths, effects and analysis run on the CPU in numpy. Only the
 optional generative models (ACE-Step, Stable Audio, RVC, Demucs) want a GPU.
+
+**Do I need ComfyUI for the AI?** No. If you have ComfyUI with ACE-Step, medit uses it. If not, the AI panel
+(or `medit acestep install`) downloads ACE-Step 1.5 and its environment into `~/.medit/acestep`; the models
+download on first use. A 4 GB NVIDIA GPU is enough, just slower.
 
 **Can I use my own samples and recordings?** Yes: drag audio files in, use the sampler, or record
 from the microphone. Imported audio is never rewritten.

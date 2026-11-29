@@ -30,7 +30,7 @@ from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 
-from . import __version__, ai, audio_io, cloud, comfy, memoria, presets, segnalazioni, synth, theory, visual, voce
+from . import __version__, ai, audio_io, cloud, comfy, memoria, presets, progetti, raccolte, segnalazioni, synth, theory, visual, voce
 from . import analyze as analyze_mod
 from . import domande as domande_mod
 from . import effects as fx
@@ -76,11 +76,31 @@ guardata e' una parte non fatta.
 6. Ripeti senza riscrivere: copy_bars (una sezione intera), duplicate_clip,
    loop_bars su una clip.
 
+== VOCE CHE CANTA (sing) ==
+sing mette una voce sulla base, a tempo: scrivi solo cosa cantare, il resto lo
+fa medit (sillabe e accenti dell'italiano, consonanti prima del battito,
+legati, vibrato sulle note lunghe, respiri, dinamica). Spendi il minimo:
+- backing_map prima: tonalita', sezioni e accordi per battuta in poche righe.
+- Il minimo: sing() senza testo canta i testi delle sezioni con una melodia
+  composta da medit sugli accordi. Oppure una frase per riga, "battuta | testo".
+- Per decidere tu la melodia: "9 | Sot-to_il cie-lo ne-ro | E4:.5 E4 G4 A4:1 G4:.5 E4:1.5".
+  "-" sillabe, "_" due parole su una nota, "*" la vocale continua sulla nota
+  dopo, "^" accento forzato; note come add_melody piu' v vibrato, 0 niente
+  vibrato, / attacco scivolato, ' respiro. Una nota per sillaba.
+- Il report dice solo cosa non torna (sillabe/note, note fuori estensione o
+  fuori accordo): correggi rimandando solo quelle righe, riscrivono quei punti.
+- Resta nell'estensione della voce (low/high dello strumento, male voice
+  C3-G4): il ritornello piu' in alto della strofa.
+
 == IA GENERATIVA ==
-ai_status dice cosa c'e' qui (ComfyUI con ACE-Step / Stable Audio, Demucs,
-Applio, servizi in rete): chiedilo prima di promettere. generate_song fa una
-canzone intera anche cantata (stile + testo: senza lyrics usa i testi delle
-sezioni); generate_audio un loop, uno strumento o un effetto lungo N battute;
+ai_status dice cosa c'e' qui (ComfyUI con ACE-Step / Stable Audio, ACE-Step
+installato da medit, Demucs, Applio, servizi in rete): chiedilo prima di
+promettere. generate_song fa una canzone intera anche cantata (text to music:
+stile + testo, senza lyrics usa i testi delle sezioni); generate_vocals canta
+SOPRA una base che c'e' gia' (text to sing: una clip audio o la canzone stessa,
+con il testo delle sezioni) e mette la voce su una traccia nuova; con part
+aggiunge anche un'altra parte (chitarra, basso, batteria...) sulla base;
+generate_audio un loop, uno strumento o un effetto lungo N battute;
 separate_stems divide un audio negli stem (motore uvr: i modelli di Ultimate
 Vocal Remover dell'utente, stem_models li elenca; demucs: voce/batteria/basso/
 resto); voice_cover fa in un colpo UVR -> voce dell'utente sulla base; audio_to_midi
@@ -116,6 +136,14 @@ preferenze di chi fa musica, valide in ogni canzone. Seguile se la richiesta non
 dice altro. Quando l'utente esprime una preferenza che vale oltre questa canzone
 ("i miei beat sono sempre 140 BPM", "niente reverb sulla voce", "master a -9
 LUFS"), salvala con remember, breve e concreta. forget toglie, memory legge.
+
+RACCOLTE. Una raccolta e' una cartella di canzoni che vanno insieme (un album, un
+EP, un artista, i beat di un cliente). Se la canzone ne fa parte, project_open e
+project_create restituiscono anche "raccolta": descrizione e memoria comuni a tutte
+le sue canzoni (genere, suoni, voce, riferimenti): seguile come la memoria. Una
+preferenza che vale per la raccolta e non per tutto va in remember con
+scope="collection". projects elenca canzoni recenti e raccolte; project_create con
+collection= mette la canzone nuova dentro una raccolta.
 
 Non esportare mai di tua iniziativa: export_audio / export_stems / export_midi
 solo se l'utente lo chiede. Se l'utente vuole sentire o correggere a mano,
@@ -185,11 +213,12 @@ STRUMENTI: dict[str, Any] = {}
 # strumenti che non hanno senso dentro batch (anteprime, export, interfaccia)
 _FUORI_BATCH = {"batch", "preview", "export_audio", "export_stems", "export_midi", "open_ui", "close_ui", "undo",
                 "redo", "project_create", "project_open", "report_issue", "ask_user", "remember", "forget", "memory",
+                "projects", "collection_create",
                 "snapshot", "snapshots", "restore_snapshot", "delete_snapshot", "compare_versions", "analyze_mix",
                 "analyze_audio", "review_song", "auto_master", "system_info", "save_chain", "save_sound",
                 "delete_preset", "ai_status", "ai_services", "comfy_settings", "voice_models", "generate_song",
-                "generate_audio", "separate_stems", "convert_voice", "audio_to_midi", "voice_cover", "stem_models",
-                "applio_ui"}
+                "generate_audio", "generate_vocals", "separate_stems", "convert_voice", "audio_to_midi", "voice_cover",
+                "stem_models", "applio_ui"}
 
 _CTX: contextvars.ContextVar[Context | None] = contextvars.ContextVar("medit_ctx", default=None)
 BATTITO_S = 15.0
@@ -299,10 +328,17 @@ def _png(img: PILImage.Image) -> Image:
     return Image(data=buf.getvalue(), format="png")
 
 
-def _con_memoria(out: dict) -> dict:
+def _con_memoria(out: dict, path: str | None = None) -> dict:
     ricordi = memoria.contesto()
     if ricordi:
         out["memoria"] = ricordi
+    if path and (r := raccolte.contesto(path)):
+        out["raccolta"] = r
+    if path:
+        try:
+            progetti.ricorda_recente(path)
+        except OSError:
+            pass
     return out
 
 
@@ -313,17 +349,21 @@ def _con_memoria(out: dict) -> dict:
 
 @_strumento()
 def project_create(path: str | None = None, name: str = "untitled", bpm: float = 120, key: str = "C",
-                   mode: str = "major", time_sig: list[int] | None = None, from_audio: str | None = None) -> dict:
+                   mode: str = "major", time_sig: list[int] | None = None, from_audio: str | None = None,
+                   collection: str | None = None) -> dict:
     """Create a song. key: C, F#, Bb...; mode: major, minor, dorian, mixolydian, phrygian, lydian,
     harmonic_minor, pentatonic_minor, blues... (or key="A minor"). time_sig [4,4] default.
     from_audio=<file> starts from an audio file (a beat, a demo): it goes on an audio track and the
-    song takes its detected BPM. path=<file.json> saves it (autosave after every edit)."""
+    song takes its detected BPM. path=<file.json> saves it (autosave after every edit).
+    collection=<name or folder> puts it in its own folder inside that collection (see projects)."""
+    if collection and not path:
+        path = raccolte.percorso_canzone(collection, name)
     s = Store.create(name=name, bpm=bpm, key=key, mode=mode, time_sig=time_sig, path=path, from_audio=from_audio)
     if s.path:
         _stores[s.path] = s
     _current[0] = s
     _ui_attach(s)
-    return _con_memoria(s.summary("brief"))
+    return _con_memoria(s.summary("brief"), s.path)
 
 
 @_strumento()
@@ -334,7 +374,7 @@ def project_open(path: str) -> dict:
         _stores[s.path] = s
     _current[0] = s
     _ui_attach(s)
-    return _con_memoria(s.summary("normal"))
+    return _con_memoria(s.summary("normal"), s.path)
 
 
 @_strumento()
@@ -676,6 +716,31 @@ def add_melody(melody: str, track: str | None = None, bar: float = 1, sound: str
 
 
 @_strumento()
+def backing_map(bar: float = 1, bars: float | None = None, project: str | None = None) -> dict:
+    """The backing in a few lines, to write a vocal over it: key, tempo, sections (with how many lyric lines
+    they have) and the chords bar by bar ("C-G" = two chords in one bar), read from the MIDI parts and the
+    audio tracks. Cheap: call it before sing instead of previews."""
+    return _store(project).backing_map(bar, bars)
+
+
+@_strumento()
+def sing(text: str | None = None, track: str | None = None, voice: str | None = None, language: str | None = None,
+         engine: str | None = None, bar: float | None = None, bars: float | None = None, seed: int = 0,
+         project: str | None = None) -> dict:
+    """A singing voice on the backing, in time. text = one phrase per line, "BAR | lyrics | notes":
+    "9 | Sot-to_il cie-lo ne-ro | E4:.5 E4 G4 A4:1 G4:.5 E4:1.5". Notes omitted = medit composes the melody on
+    the chords; text omitted = it sings the lyrics of the sections (bar/bars limit the range). Lyrics: "-"
+    splits syllables (auto when missing, Italian rules), "_" two words on one note, "*" holds the vowel on the
+    next note, "^" forces the stress. Notes as in add_melody (note:beats, r rest, ~ tie, ! accent, ? soft)
+    plus v vibrato, 0 no vibrato, / slide in, ' breath before. One note per syllable. medit adds consonant
+    timing, legato, vibrato on long notes, breaths and dynamics. The phrases replace what the voice track had
+    there, so fix a line by sending only that line. voice = a voice sound (list_sounds category voice: male
+    voice, female voice, soft male voice, soft female voice); track omitted = the song's voice track (made if
+    missing). The report lists only what is off (syllable/note count, range, clashes with the chords)."""
+    return _store(project).sing(text, track, voice, language, engine, bar, bars, seed)
+
+
+@_strumento()
 def add_drums(genre: str = "pop", track: str | None = None, bar: float = 1, bars: float = 4,
               intensity: str = "normal", fill_every: int = 0, swing: float | None = None, humanize: float = 0.2,
               crash: bool | None = None, velocity: int = 105, sound: str | None = None, name: str | None = None,
@@ -954,7 +1019,8 @@ async def generate_song(prompt: str, lyrics: str | None = None, seconds: float |
     mood, instruments, voice ("melancholic indie pop, female breathy vocal, acoustic guitar, 90 BPM").
     lyrics with section tags "[Verse]\n...\n\n[Chorus]\n..."; omitted = the lyrics of the song's sections.
     seconds omitted = the length of the song form. Tempo and key come from the song. backend: auto,
-    comfyui (local ACE-Step 1.5), elevenlabs. Takes minutes on a small GPU."""
+    comfyui (ACE-Step 1.5 in ComfyUI), acestep (ACE-Step 1.5 installed by medit, no ComfyUI), elevenlabs.
+    Takes minutes on a small GPU."""
     return await _off(_store(project).generate_song, prompt, lyrics, seconds, bar, instrumental, backend, seed,
                       language, name, track)
 
@@ -965,8 +1031,27 @@ async def generate_audio(prompt: str, bars: float | None = None, seconds: float 
                          project: str | None = None) -> dict:
     """Generate a sound from a description onto an audio track: a drum loop, a texture, an instrument
     phrase, a riser, an effect. bars = exact length in bars at the song tempo (the tempo goes in the
-    prompt). backend: auto, comfyui (Stable Audio Open, up to 47 s), elevenlabs, replicate."""
+    prompt). backend: auto, comfyui (Stable Audio Open, up to 47 s), acestep (instrumental music only, no
+    sound effects), elevenlabs, replicate."""
     return await _off(_store(project).generate_audio, prompt, bars, seconds, bar, track, backend, seed, name)
+
+
+@_strumento()
+async def generate_vocals(prompt: str, lyrics: str | None = None, clip: str | None = None, bar: float | None = None,
+                          bars: float | None = None, backend: str = "auto", language: str = "en", seed: int = -1,
+                          name: str | None = None, part: str = "vocals", isolate: bool | None = None,
+                          project: str | None = None) -> dict:
+    """Text to sing: generate a sung vocal OVER an existing backing track, onto a new aligned audio track
+    (the backing is untouched). The backing is an audio clip (clip=) or the song itself rendered from bar
+    for bars (default: the whole song). prompt = the voice: gender, style, mood ("raspy male rock vocal").
+    lyrics with section tags; omitted = the lyrics of the sections in that span. part: vocals (default),
+    backing_vocals, or an instrument to add over the backing: guitar, bass, drums, keyboard, synth,
+    strings, brass, woodwinds, percussion, fx (acestep only). backend: auto, acestep (ACE-Step 1.5 "lego":
+    generates only the part), comfyui (audio-to-audio, then the voice is separated with UVR/Demucs).
+    isolate: separate the voice from the result (default: automatic when the result still contains the
+    backing). Takes minutes on a small GPU: say so first."""
+    return await _off(_store(project).generate_vocals, prompt, lyrics, clip, bar, bars, backend, language, seed,
+                      name, part, isolate)
 
 
 @_strumento()
@@ -1213,24 +1298,64 @@ async def ask_user(domande: list[dict]) -> dict:
     return await _off(api.chiedi, norm)
 
 
+def _raccolta_di(project: str | None) -> str | None:
+    """Il percorso della canzone su cui lavora la raccolta: quella indicata o quella aperta."""
+    if project:
+        return project
+    try:
+        return _store(None).path
+    except EditError:
+        return None
+
+
 @_strumento()
-def remember(note: str, section: str = "general") -> dict:
-    """Save to the memory shared by ALL songs (MEMORIA.md) a preference of the user: usual tempos and
-    genres, favourite sounds and chains, master loudness, where exports go, things to avoid. One short,
-    concrete line. section groups: preferences, sounds, mix, genres..."""
+def remember(note: str, section: str = "general", scope: str = "all", project: str | None = None) -> dict:
+    """Save a preference of the user. scope="all": the memory shared by ALL songs (MEMORIA.md): usual
+    tempos and genres, favourite sounds and chains, master loudness, where exports go, things to avoid.
+    scope="collection": only the songs of this song's collection (an album, an artist, a client).
+    One short, concrete line. section groups: preferences, sounds, mix, genres..."""
+    if scope == "collection":
+        return raccolte.ricorda(None, note, section, progetto=_raccolta_di(project))
     return memoria.ricorda(note, section)
 
 
 @_strumento()
-def forget(match: str) -> dict:
-    """Remove from the shared memory the entries containing ``match``."""
+def forget(match: str, scope: str = "all", project: str | None = None) -> dict:
+    """Remove from the memory (scope all | collection) the entries containing ``match``."""
+    if scope == "collection":
+        return raccolte.dimentica(None, match, progetto=_raccolta_di(project))
     return memoria.dimentica(match)
 
 
 @_strumento()
-def memory() -> dict:
-    """The whole memory shared by all songs, and where its file is."""
+def memory(scope: str = "all", project: str | None = None) -> dict:
+    """The whole memory (scope all | collection), and where its file is."""
+    if scope == "collection":
+        c = raccolte.di_progetto(_raccolta_di(project))
+        if c is None:
+            raise EditError("this song is not in a collection")
+        f = raccolte.file_memoria(c)
+        return {"file": str(f), "testo": memoria.leggi(f), "collection": raccolte.breve(c)}
     return {"file": str(memoria.percorso()), "testo": memoria.leggi()}
+
+
+@_strumento()
+def projects(collection: str | None = None) -> dict:
+    """The user's songs: the recent ones and the collections (folders of songs that belong together:
+    an album, an EP, an artist, a client). collection=<name or folder> lists that collection's songs,
+    description and memory. Open one with project_open(path)."""
+    if collection:
+        return raccolte.info(str(raccolte.trova(collection)))
+    recenti = [{"name": r["name"], "path": r["path"], "bpm": r["bpm"], "key": r["key"], "mode": r["mode"],
+                "collection": (r["collection"] or {}).get("name")} for r in progetti.recenti()[:15]]
+    return {"recent": recenti, "collections": raccolte.elenco()}
+
+
+@_strumento()
+def collection_create(name: str, description: str = "", folder: str | None = None) -> dict:
+    """A new collection (a folder of songs with a shared description and memory), or an existing folder
+    that becomes one with its songs. Only when the user asks for it. folder defaults to Music/<name>."""
+    return raccolte.crea(name, folder, description)
 
 
 @_strumento()

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Progetti e raccolte** (come in vedit): schermata iniziale con le canzoni recenti e le raccolte;
+  una raccolta e' una cartella di canzoni (album, EP, artista, cliente) con descrizione e memoria comuni
+  che l'assistente e l'agente MCP ricevono in ogni sua canzone (`remember` con `scope="collection"`,
+  `projects`, `collection_create`, `project_create(collection=)`). Menu "⋯" su ogni canzone e sul nome in
+  testata: rinomina (file e cartella), duplica (con gli asset), sposta in una raccolta o in una cartella,
+  elimina nel cestino (30 giorni, ripristinabile). Chat, versioni e `_assets` viaggiano con la canzone.
+- UI: il Mixer e il Master chiudono il piano roll (prima si accendevano senza mostrarsi); Esc chiude la
+  finestra in cima; Apri non mostra piu' i file `.chat.json` e le cartelle `.versions`; `/api/state` piu'
+  veloce (non controlla piu' Applio a ogni caricamento).
+- **Play senza buchi su PC lenti**: se il server ci metteva piu' di un pezzo a renderizzarlo, il player
+  restava indietro per sempre (audio a scatti, poi muto col cursore che avanzava). Ora salta avanti quando
+  e' in ritardo, allunga i pezzi quando il server e' lento e tiene il buffer lungo quanto la latenza.
+- Clip audio: ogni pezzo ritaglia solo il suo tratto del file (prima copiava, ricampionava e sfumava il
+  file intero a ogni pezzo). Pre-render a blocchi, fermato subito da una modifica nuova; il primo pezzo
+  non rilancia piu' il pre-render.
+
 ## 0.4.0 — 2026-11-27
 
 - **Pannello traccia** in basso (si apre selezionando traccia o clip): preset per famiglia, manopole

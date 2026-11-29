@@ -1,4 +1,4 @@
-"""Client minimo per un ComfyUI locale: canzoni (ACE-Step 1.5) e suoni (Stable Audio).
+"""Client minimo per un ComfyUI locale: canzoni e voce su una base (ACE-Step 1.5), suoni (Stable Audio).
 
 medit non porta modelli di diffusione dentro di se': sono giga di pesi e una
 GPU. Se sulla macchina gira ComfyUI (di solito ``127.0.0.1:8188``) lo usa via
@@ -20,10 +20,12 @@ from __future__ import annotations
 import json
 import os
 import random
+import socket
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +105,40 @@ def _post(path: str, body: bytes, timeout: float = 30.0) -> Any:
         raise ComfyError(f"ComfyUI not reachable at {config()['url']}: {exc}") from exc
 
 
+def upload(data: bytes, filename: str) -> str:
+    """Un file nella cartella ``input`` di ComfyUI (per ``LoadAudio``): il nome con cui lo vede."""
+    confine = "----medit" + uuid.uuid4().hex
+    campi = {"type": "input", "subfolder": "medit", "overwrite": "true"}
+    corpo = b"".join(f'--{confine}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                     for k, v in campi.items())
+    corpo += (f'--{confine}\r\nContent-Disposition: form-data; name="image"; filename="{filename}"\r\n'
+              "Content-Type: application/octet-stream\r\n\r\n").encode() + data + f"\r\n--{confine}--\r\n".encode()
+    req = urllib.request.Request(config()["url"] + "/upload/image", data=corpo,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={confine}"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            res = json.loads(r.read() or b"{}")
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError) as exc:
+        raise ComfyError(f"cannot upload the backing track to ComfyUI: {exc}") from exc
+    return f"{res['subfolder']}/{res['name']}" if res.get("subfolder") else res["name"]
+
+
+def has_node(node: str) -> bool:
+    try:
+        _spec(node)
+        return True
+    except ComfyError:
+        return False
+
+
 def available(timeout: float = 1.5) -> bool:
+    u = urllib.parse.urlparse(config()["url"])
+    if u.hostname in ("127.0.0.1", "localhost", "::1"):
+        # spento in locale: lo si sa in un attimo, senza aspettare il timeout HTTP
+        try:
+            socket.create_connection((u.hostname, u.port or 80), timeout=0.25).close()
+        except OSError:
+            return False
     try:
         _get("/system_stats", timeout=timeout)
         return True
@@ -277,6 +312,39 @@ def workflow_audio(ckpt: str, prompt: str, negative: str, seconds: float, s: int
         "7": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["6", 0], "vae": ["1", 2]}},
         "8": {"class_type": "SaveAudio", "inputs": {"audio": ["7", 0], "filename_prefix": "medit/sound"}},
     }
+
+
+def workflow_vocals(ckpt: str, audio_name: str, tags: str, lyrics: str, seconds: float, bpm: float, keyscale: str,
+                    time_sig: int, language: str, s: int, denoise: float = 0.65, steps: int = 8,
+                    timbre: bool = True) -> dict:
+    """La voce su una base, con i nodi che ComfyUI ha (niente "lego"): la base entra come latente
+    di partenza (audio -> audio, ``denoise`` < 1 tiene tempo e armonia) e come timbro di
+    riferimento, il testo guida il canto. Esce un mix nuovo con la voce: medit poi ne separa la voce
+    e la mette sulla base originale."""
+    wf = workflow_song(ckpt, tags, lyrics, seconds, bpm, keyscale, time_sig, language, s, steps)
+    if "generate_audio_codes" in wf["3"]["inputs"]:   # c'e' gia' l'audio: niente codici dal modello linguistico
+        wf["3"]["inputs"]["generate_audio_codes"] = False
+    wf["9"] = {"class_type": "LoadAudio", "inputs": {"audio": audio_name}}
+    wf["10"] = {"class_type": "VAEEncodeAudio", "inputs": {"audio": ["9", 0], "vae": ["1", 2]}}
+    positivo = ["3", 0]
+    if timbre:
+        wf["11"] = {"class_type": "ReferenceTimbreAudio", "inputs": {"conditioning": ["3", 0], "latent": ["10", 0]}}
+        positivo = ["11", 0]
+    wf.pop("5")
+    wf["6"]["inputs"].update(positive=positivo, latent_image=["10", 0], denoise=float(denoise))
+    wf["8"]["inputs"]["filename_prefix"] = "medit/vocals"
+    return wf
+
+
+def generate_vocals(backing: bytes, tags: str, lyrics: str, seconds: float, bpm: float, keyscale: str,
+                    time_sig: int = 4, language: str = "en", s: int | None = None, denoise: float = 0.65) -> bytes:
+    ck = song_checkpoint()
+    if not ck:
+        raise ComfyError("no ACE-Step model in ComfyUI: " + _manca("song"))
+    nome = upload(backing, f"backing_{uuid.uuid4().hex[:8]}.wav")
+    wf = workflow_vocals(ck, nome, tags, lyrics, seconds, bpm, keyscale, time_sig, language, seed(s), denoise,
+                         timbre=has_node("ReferenceTimbreAudio"))
+    return run(wf)[0]
 
 
 def generate_song(tags: str, lyrics: str, seconds: float, bpm: float, keyscale: str, time_sig: int = 4,

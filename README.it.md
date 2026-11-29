@@ -13,7 +13,8 @@
   <a href="https://github.com/metiutek/editormusic-ai/actions/workflows/ci.yml"><img src="https://github.com/metiutek/editormusic-ai/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://pypi.org/project/medit-mcp/"><img src="https://img.shields.io/pypi/v/medit-mcp.svg?style=flat-square" alt="versione PyPI"/></a>
   <a href="https://pypi.org/project/medit-mcp/"><img src="https://img.shields.io/pypi/pyversions/medit-mcp.svg?style=flat-square" alt="versioni Python"/></a>
-  <img src="https://img.shields.io/badge/strumenti%20MCP-95-blueviolet?style=flat-square" alt="95 strumenti MCP"/>
+  <img src="https://img.shields.io/badge/strumenti%20MCP-100-blueviolet?style=flat-square" alt="100 strumenti MCP"/>
+  <a href="https://glama.ai/mcp/servers/metiutek/editormusic-ai"><img src="https://glama.ai/mcp/servers/metiutek/editormusic-ai/badges/score.svg" alt="server MCP medit su Glama"/></a>
   <img src="https://img.shields.io/badge/gira-100%25%20in%20locale-brightgreen?style=flat-square" alt="Gira in locale"/>
   <a href="https://github.com/metiutek/editormusic-ai/blob/main/LICENSE"><img src="https://img.shields.io/badge/licenza-MIT-blue?style=flat-square" alt="licenza MIT"/></a>
   <a href="https://github.com/metiutek/editormusic-ai/stargazers"><img src="https://img.shields.io/github/stars/metiutek/editormusic-ai?style=flat-square" alt="stelle GitHub"/></a>
@@ -43,7 +44,8 @@ agente IA su comando**, perche' pulsanti, assistente integrato e agenti MCP chia
 - 🧠 **Conosce la teoria musicale** — gradi romani, condotta delle voci, scale, 14 generi di batteria, 10 stili di accordi e 9 di basso.
 - 👂 **L'agente "ascolta" misurando** — LUFS, true peak, spettro, immagini del piano roll e una revisione della canzone.
 - 🎙️ **Registra e intona la tua voce** — registrazione dal microfono, Auto-Tune, catene voce, il tuo modello vocale RVC.
-- 🤖 **IA generativa, locale o cloud** — canzoni intere cantate (ACE-Step), loop (Stable Audio), stem (UVR/Demucs).
+- 🎤 **Una voce che canta il tuo testo** — `sing` mette una voce sulla base, a tempo, sulle note esatte che scrive l'agente (o su una melodia che medit compone sugli accordi). Sillabe, consonanti a tempo, vibrato e respiri sono automatici; ogni sillaba sta su una nota che modifichi nel piano roll.
+- 🤖 **IA generativa, locale o cloud** — text to music (canzoni intere cantate, ACE-Step), text to sing (una voce cantata sopra la tua base), loop (Stable Audio), stem (UVR/Demucs). ComfyUI non serve: medit installa ACE-Step da solo.
 - 🔒 **Gira sul tuo computer** — niente abbonamento, niente upload, niente watermark. Licenza MIT.
 
 ## Installazione — 3 passi
@@ -110,6 +112,7 @@ Sotto, l'agente segue la strada di un produttore:
 
 ```
 project_create(bpm, key) → structure → add_drums / add_chords / add_bassline / add_melody
+  → backing_map + sing (la voce)
   → set_instrument / add_effect / add_bus + set_send → preview + analyze_mix
   → review_song → balance_mix / auto_master → export_audio
 ```
@@ -119,20 +122,22 @@ project_create(bpm, key) → structure → add_drums / add_chords / add_bassline
 | | |
 |---|---|
 | **Motore di composizione** | Accordi da sigle o gradi romani (`vi IV I V`, `ii7 V7 Imaj7`, `i bVI bIII bVII`) con condotta delle voci da tastierista; 10 stili di accordi, 9 di basso, arpeggiatore, 14 generi di batteria con fill e swing; melodie in notazione testuale (`E5:1 D5:0.5 r:1 [C4 E4 G4]:2`); struttura della canzone con testo per sezione. |
+| **Voce che canta** | `sing`: una riga per frase, `9 \| Sot-to_il cie-lo \| E4:.5 E4 G4 A4:1` (o solo il testo: medit compone la melodia sugli accordi). Sillabe e accenti dell'italiano, sinalefe, melisma, consonanti prima del battito, legato, vibrato sulle note lunghe, respiri. `backing_map` legge tonalita', sezioni e accordi della base (MIDI o audio) in poche righe. Il report dice solo cosa non torna, e correggere una riga rifa' solo quella frase. Una voce naturale con `medit singer install` (motore DiffSinger + il voicebank gratuito Chiaki, ~500 MB, credito "Vocal: Chiaki"), piu' veloce del tempo reale anche su CPU; senza, una voce guida interna abbozza la parte. |
 | **Strumenti interni** | 31 suoni — pianoforte, e-piano, organo, pad, archi, supersaw, 808, reese, acid, chitarre, arpa, 5 kit — sintesi sottrattiva (PolyBLEP), FM e Karplus-Strong in numpy, livelli tarati in LUFS. Piu' un sampler per i tuoi file. |
 | **Mix e mastering** | 31 effetti (Auto-Tune, pitch shift, EQ parametrico e grafico a 10 bande, compressore, multibanda, transient shaper, de-esser, limiter a picco vero, riverbero a convoluzione, delay a tempo, doubler, chorus, phaser, exciter, saturazione, lo-fi…), 22 catene pronte, bus e mandate, automazioni, `balance_mix`, `auto_master` a -14 LUFS / -1 dBTP. |
 | **Analisi che l'agente legge** | `preview` restituisce arrangiamento, piano roll o spettrogramma come immagine; `analyze_mix` da' LUFS (BS.1770), true peak, bande e stereo; `review_song` segnala clipping, impasti, durezze, note fuori tonalita', basso nel registro sbagliato — ognuno con lo strumento che lo sistema. |
 | **Registrazione voce** | Premi R: la canzone suona e il microfono registra dal cursore, latenza compensata, con metronomo, count-in e vista del testo. Un clic aggiunge Auto-Tune (naturale o robotico), una catena voce pop o un raddoppio. |
 | **I tuoi file** | Importa WAV, MP3, FLAC, OGG, AIFF (m4a e video con ffmpeg) con rilevamento di BPM e tonalita'; importa/esporta MIDI; esporta mix e stem. |
-| **IA generativa** | `generate_song` — canzone intera cantata da uno stile e dal tuo testo (ACE-Step 1.5 in ComfyUI, o ElevenLabs Music); `generate_audio` — loop ed effetti lunghi N battute (Stable Audio, Replicate); `separate_stems` — voce/batteria/basso con i tuoi modelli di **Ultimate Vocal Remover** o Demucs; `audio_to_midi` — canticchiato o beatbox in note; `convert_voice` / `voice_cover` — ricanta con **il tuo modello vocale** (Applio RVC). Tutto su tracce nuove. |
+| **IA generativa** | `generate_song` — canzone intera cantata da uno stile e dal tuo testo (ACE-Step 1.5 in ComfyUI o installato da medit, o ElevenLabs Music); `generate_vocals` — **text to sing**: una voce (o una parte di chitarra, basso, batteria…) generata sopra una base che hai gia', la canzone o una clip audio; `generate_audio` — loop ed effetti lunghi N battute (Stable Audio, Replicate); `separate_stems` — voce/batteria/basso con i tuoi modelli di **Ultimate Vocal Remover** o Demucs; `audio_to_midi` — canticchiato o beatbox in note; `convert_voice` / `voice_cover` — ricanta con **il tuo modello vocale** (Applio RVC). Tutto su tracce nuove. |
 | **Memoria** | Preferenze condivise fra le canzoni, domande cliccabili nell'editor, versioni confrontabili, chat salvata accanto a ogni canzone. |
+| **Progetti** | Schermata iniziale con le canzoni recenti; raccolte (un album, un EP, un artista, un cliente) con descrizione e memoria proprie che l'assistente legge in ogni canzone; rinomina, duplica, sposta ed elimina le canzoni, con un cestino di 30 giorni. |
 
 ## Confronto
 
 | | medit | Generatori di canzoni IA | DAW classiche |
 |---|---|---|---|
 | Risultato modificabile (note, tracce, effetti) | ✅ | ❌ un file audio | ✅ |
-| Un agente IA fa il lavoro | ✅ 95 strumenti MCP | ✅ solo prompt | ❌ |
+| Un agente IA fa il lavoro | ✅ 100 strumenti MCP | ✅ solo prompt | ❌ |
 | Mix e master a una loudness obiettivo | ✅ automatico + manuale | ❌ | a mano |
 | In locale, senza abbonamento | ✅ | ❌ | dipende |
 | Open source | ✅ MIT | ❌ | raramente |
@@ -143,10 +148,14 @@ project_create(bpm, key) → structure → add_drums / add_chords / add_bassline
 Replicate) sono opzionali e usano la tua chiave.
 
 **Claude (o ChatGPT, Cursor, Codex) puo' fare musica con medit?** Si' — qualunque client che parla il
-Model Context Protocol riceve 95 strumenti: comporre, arrangiare, mixare, masterizzare, analizzare, esportare.
+Model Context Protocol riceve 98 strumenti: comporre, arrangiare, mixare, masterizzare, analizzare, esportare.
 
 **Serve una GPU?** No. DAW, synth, effetti e analisi girano sulla CPU in numpy. Solo i modelli
 generativi opzionali (ACE-Step, Stable Audio, RVC, Demucs) vogliono una GPU.
+
+**Serve ComfyUI per l'IA?** No. Se hai ComfyUI con ACE-Step, medit lo usa. Se no, il pannello IA
+(o `medit acestep install`) scarica ACE-Step 1.5 e il suo ambiente in `~/.medit/acestep`; i modelli si
+scaricano al primo uso. Basta una GPU NVIDIA da 4 GB, solo piu' lenta.
 
 **Posso usare i miei campioni e le mie registrazioni?** Si': trascina i file audio, usa il sampler o
 registra dal microfono. L'audio importato non viene mai riscritto.

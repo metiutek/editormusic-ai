@@ -10,6 +10,7 @@ risposte dell'utente (ask_user, conferma dell'export).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -27,7 +28,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, ai, audio_io, cloud, comfy, conversazioni, voce, domande, estensioni, llm, memoria, presets, render, synth, theory
+from . import __version__, ace, ai, audio_io, cloud, comfy, conversazioni, diffsinger, voce, domande, estensioni, llm, memoria, presets, render, synth, theory
+from . import progetti, raccolte
 from . import chat as chat_mod
 from . import effects as fx
 from .model import AUDIO_EXTS, MEDIA_EXTS, MIDI_EXTS, Project
@@ -53,18 +55,18 @@ OPS = {
     "add_clip", "add_audio", "import_audio", "set_clip", "split_clip", "duplicate_clip", "remove_clip",
     "copy_bars", "insert_bars", "delete_bars", "remove_asset",
     "add_notes", "set_notes", "remove_notes", "edit_notes", "transpose", "quantize", "humanize", "fit_to_scale",
-    "add_chords", "add_bassline", "add_arpeggio", "add_melody", "add_drums",
+    "add_chords", "add_bassline", "add_arpeggio", "add_melody", "add_drums", "sing",
     "add_section", "set_section", "remove_section", "structure",
     "add_effect", "update_effect", "remove_effect", "move_effect", "apply_chain", "save_chain", "set_master",
     "set_automation", "clear_automation", "balance_mix", "auto_master", "import_midi",
     "snapshot", "snapshots", "restore_snapshot", "delete_snapshot", "compare_versions",
     "get_notes", "undo", "redo",
-} | {"generate_song", "generate_audio", "separate_stems", "audio_to_midi", "convert_voice", "voice_cover",
+} | {"generate_song", "generate_audio", "generate_vocals", "separate_stems", "audio_to_midi", "convert_voice", "voice_cover",
      "stem_engines"}
 
 # lavorano minuti (ComfyUI, rete, Demucs, Applio): fuori dal lucchetto della UI, lo Store
 # prende il suo solo per scrivere il risultato. Intanto l'editor resta usabile.
-LUNGHE = {"generate_song", "generate_audio", "separate_stems", "audio_to_midi", "convert_voice", "voice_cover",
+LUNGHE = {"generate_song", "generate_audio", "generate_vocals", "separate_stems", "audio_to_midi", "convert_voice", "voice_cover",
           "auto_master", "balance_mix"}
 
 
@@ -86,6 +88,27 @@ class Session:
         self.seq = 0
         self._rev: tuple | None = None
         self._cache: dict[tuple, bytes] = {}
+        self._gen = 0                    # generazione del pre-render: una modifica nuova ferma il vecchio
+        self.sr_play: int | None = None  # frequenza chiesta dalla riproduzione
+
+    def prerender(self) -> None:
+        """Dopo una modifica: in background il suono a secco intero delle tracce cambiate, cosi'
+        play e scorrimento ritagliano audio pronto invece di risintetizzare le note."""
+        if os.environ.get("MEDIT_PRERENDER", "1") == "0" or self.store is None:
+            return
+        self._gen += 1
+        gen = self._gen
+
+        def lavoro() -> None:
+            time.sleep(0.15)             # una raffica di modifiche: si aspetta l'ultima
+            if gen != self._gen:
+                return
+            # e' solo un anticipo: se non riesce, la riproduzione rende da se'
+            with contextlib.suppress(Exception):
+                snap, base = self.snapshot()
+                render.prepara(snap, base, self.sr_play or snap.sample_rate, stop=lambda: gen != self._gen)
+
+        threading.Thread(target=lavoro, daemon=True, name="medit-prerender").start()
 
     def need(self) -> Store:
         if self.store is None:
@@ -96,6 +119,7 @@ class Session:
         if event.get("type") == "project":
             self.seq += 1
             event = {**event, "seq": self.seq}
+            self.prerender()
         if self.loop is None:
             return
         for q in list(self.listeners):
@@ -152,6 +176,8 @@ def attach(store: Store) -> None:
     store.on_change = lambda: S.publish({"type": "project"})
     if nuovo:
         carica_chat()
+        with contextlib.suppress(OSError):
+            progetti.ricorda_recente(store.path)
     S.publish({"type": "project"})
 
 
@@ -251,11 +277,7 @@ def mcp_url() -> str | None:
 
 
 def _cartella_musica() -> str:
-    home = Path.home()
-    for nome in ("Music", "Musica", "Musique"):
-        if (home / nome).is_dir():
-            return str(home / nome)
-    return str(home)
+    return str(raccolte.cartella_musica())
 
 
 @app.get("/api/state")
@@ -274,7 +296,6 @@ def state() -> dict:
                    "drum_genres": {k: v["desc"] for k, v in theory.DRUM_PATTERNS.items()},
                    "progressions": theory.progressions_for()},
         "chat": llm.stato(),
-        "ai": ai.status(check_comfy=False),
         "mcp": mcp_url(),
         "ffmpeg": bool(audio_io.ffmpeg()),
     }
@@ -328,8 +349,161 @@ def project_save(body: PathBody) -> dict:
     except (EditError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
     salva_chat()
+    with contextlib.suppress(OSError):
+        progetti.ricorda_recente(path)
     S.publish({"type": "project"})
     return {"path": path, **S.state()}
+
+
+# --------------------------------------------------------------------------
+# canzoni come file e raccolte (progetti.py, raccolte.py): la schermata dei progetti
+# --------------------------------------------------------------------------
+
+
+def _elenchi() -> dict:
+    return {"recent": progetti.recenti(), "collections": raccolte.elenco(), "home": _cartella_musica(),
+            "open": S.store.path if S.store else None}
+
+
+def _gestito(fn, *a, **k) -> dict:
+    """Un'operazione sui file: errori leggibili, e la canzone aperta (se toccata) si ricarica."""
+    try:
+        with S.lock:
+            prima = S.store.path if S.store else None
+            out = fn(*a, **k)
+            toccata = bool(S.store and S.store.path != prima)
+    except (progetti.ProgettoError, raccolte.RaccoltaError, EditError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if toccata:
+        S.publish({"type": "project"})
+    return {"result": out, **_elenchi()}
+
+
+def _aperta() -> Store | None:
+    return S.store
+
+
+@app.get("/api/progetti")
+def progetti_elenco() -> dict:
+    return _elenchi()
+
+
+class ProgettoBody(BaseModel):
+    path: str
+    name: str | None = None
+    collection: str | None = None
+    folder: str | None = None
+
+
+@app.post("/api/progetti/rinomina")
+def progetti_rinomina(body: ProgettoBody) -> dict:
+    return _gestito(progetti.rinomina, body.path, body.name or "", store=_aperta())
+
+
+@app.post("/api/progetti/duplica")
+def progetti_duplica(body: ProgettoBody) -> dict:
+    return _gestito(progetti.duplica, body.path, body.name, body.collection)
+
+
+@app.post("/api/progetti/sposta")
+def progetti_sposta(body: ProgettoBody) -> dict:
+    return _gestito(progetti.sposta, body.path, body.collection, body.folder, store=_aperta())
+
+
+@app.post("/api/progetti/elimina")
+def progetti_elimina(body: ProgettoBody) -> dict:
+    """Nel cestino. Se era la canzone aperta, l'editor passa a una canzone nuova vuota."""
+    f = str(Path(body.path).expanduser().resolve())
+    aperta = bool(S.store and S.store.path and str(Path(S.store.path).resolve()) == f)
+    if aperta:
+        salva_chat()
+    out = _gestito(progetti.elimina, f)
+    if aperta:
+        attach(Store.create(name="untitled"))
+    return {**out, **S.state()} if aperta else out
+
+
+@app.post("/api/progetti/dimentica")
+def progetti_dimentica(body: ProgettoBody) -> dict:
+    """Toglie la canzone dai recenti; il file resta."""
+    return _gestito(progetti.dimentica_recente, body.path)
+
+
+@app.get("/api/progetti/cestino")
+def progetti_cestino() -> list[dict]:
+    return progetti.cestino()
+
+
+class CestinoBody(BaseModel):
+    id: str | None = None
+
+
+@app.post("/api/progetti/cestino/ripristina")
+def progetti_ripristina(body: CestinoBody) -> dict:
+    return _gestito(progetti.ripristina, body.id or "")
+
+
+@app.post("/api/progetti/cestino/svuota")
+def progetti_svuota(body: CestinoBody) -> dict:
+    return _gestito(progetti.svuota, body.id)
+
+
+class RaccoltaBody(BaseModel):
+    path: str | None = None
+    name: str | None = None
+    folder: str | None = None
+    description: str | None = None
+    memory: str | None = None
+
+
+@app.get("/api/raccolta")
+def raccolta_info(path: str) -> dict:
+    try:
+        return raccolte.info(path)
+    except raccolte.RaccoltaError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/raccolte")
+def raccolta_crea(body: RaccoltaBody) -> dict:
+    return _gestito(raccolte.crea, body.name or "", body.folder, body.description or "")
+
+
+@app.post("/api/raccolta/modifica")
+def raccolta_modifica(body: RaccoltaBody) -> dict:
+    def fai():
+        out = raccolte.modifica(body.path or "", body.name, body.description)
+        if body.memory is not None:
+            raccolte.scrivi_memoria(body.path or "", body.memory)
+            out = raccolte.info(body.path or "")
+        return out
+    return _gestito(fai)
+
+
+@app.post("/api/raccolta/dimentica")
+def raccolta_dimentica(body: RaccoltaBody) -> dict:
+    """Toglie la raccolta dall'elenco: la cartella e le canzoni restano."""
+    return _gestito(raccolte.dimentica_raccolta, body.path or "")
+
+
+class CanzoneNuovaBody(CreateBody):
+    collection: str
+
+
+@app.post("/api/raccolta/canzone")
+def raccolta_canzone(body: CanzoneNuovaBody) -> dict:
+    """Una canzone nuova dentro la raccolta (nella sua cartella), aperta nell'editor.
+    Senza titolo prende "Song N": si rinomina dopo."""
+    try:
+        nome = " ".join((body.name or "").split())
+        if not nome or nome == "untitled":
+            nome = raccolte.nome_nuovo(body.collection)
+        path = raccolte.percorso_canzone(body.collection, nome)
+        dati = body.model_dump(exclude={"collection", "path"})
+        attach(Store.create(**{**dati, "name": nome, "path": path}))
+    except (raccolte.RaccoltaError, EditError, OSError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {**S.state(), **_elenchi()}
 
 
 def _plain(x: Any) -> Any:
@@ -392,6 +566,12 @@ def chunk(start: float, dur: float = 3.0, sr: int = 0) -> Response:
     snap, base = S.snapshot()
     rev = S.revision()
     sr = int(sr) if sr in (22050, 32000, 44100, 48000) else snap.sample_rate
+    if (S.sr_play or snap.sample_rate) != sr:
+        # solo se cambia davvero: il pre-render della modifica e' gia' partito a quella frequenza
+        S.sr_play = sr
+        S.prerender()
+    else:
+        S.sr_play = sr
     a = max(0, int(round(float(start) * sr)))
     n = max(1, min(int(round(float(dur) * sr)), sr * 20))
     key = ("chunk", rev, sr, a, n)
@@ -488,7 +668,10 @@ def browse(path: str | None = None) -> dict:
     voci = []
     try:
         for f in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
-            if f.name.startswith("."):
+            if f.name.startswith(".") or f.name.startswith("~"):
+                continue
+            # i file che viaggiano con una canzone (chat, versioni) non si aprono da soli
+            if f.name.lower().endswith(".chat.json") or (f.is_dir() and f.name.lower().endswith(".versions")):
                 continue
             ext = f.suffix.lower()
             if f.is_dir():
@@ -702,6 +885,80 @@ class ComfyBody(BaseModel):
 def ai_comfy(body: ComfyBody) -> dict:
     comfy.set_config(**body.model_dump())
     return ai.status()
+
+
+# installazione di ACE-Step (minuti, gigabyte): in un thread, la UI legge il log
+_ACE = {"running": False, "action": "", "log": [], "error": "", "done": False}
+
+
+def _ace_lavoro(azione: str) -> None:
+    def stampa(riga: str) -> None:
+        _ACE["log"].append(riga)
+        del _ACE["log"][:-400]
+    try:
+        if azione == "install":
+            ace.installa(stampa)
+        else:
+            ace.scarica(azione, stampa)
+        _ACE["done"] = True
+    except (ace.AceError, OSError) as exc:
+        _ACE["error"] = str(exc)
+        stampa(f"error: {exc}")
+    finally:
+        _ACE["running"] = False
+
+
+@app.get("/api/ai/acestep")
+def acestep_stato() -> dict:
+    return {**ace.stato(), "job": {k: (v[-60:] if k == "log" else v) for k, v in _ACE.items()}}
+
+
+@app.post("/api/ai/acestep/{azione}")
+def acestep_azione(azione: str) -> dict:
+    """install = sorgente + ambiente + modelli delle canzoni; song / vocals = scarica quei pesi."""
+    if azione not in ("install", "song", "vocals"):
+        raise HTTPException(404, "action must be install, song or vocals")
+    if _ACE["running"]:
+        raise HTTPException(409, f"already running: {_ACE['action']}")
+    if azione != "install" and not ace.python():
+        raise HTTPException(400, ace.stato()["hint"])
+    _ACE.update(running=True, action=azione, log=[], error="", done=False)
+    threading.Thread(target=_ace_lavoro, args=(azione,), daemon=True).start()
+    return acestep_stato()
+
+
+_SINGER = {"running": False, "log": [], "error": "", "done": False}
+
+
+def _singer_lavoro() -> None:
+    def stampa(riga: str) -> None:
+        _SINGER["log"].append(riga)
+        del _SINGER["log"][:-400]
+    try:
+        diffsinger.installa(stampa)
+        _SINGER["done"] = True
+        S.prerender()               # le tracce voce ora cantano col motore vero
+    except (diffsinger.SingerError, OSError) as exc:
+        _SINGER["error"] = str(exc)
+        stampa(f"error: {exc}")
+    finally:
+        _SINGER["running"] = False
+
+
+@app.get("/api/singer")
+def singer_stato() -> dict:
+    return {**diffsinger.stato(), "terms": diffsinger.CHIAKI_TERMINI, "page": diffsinger.CHIAKI_PAGINA,
+            "job": {k: (v[-60:] if k == "log" else v) for k, v in _SINGER.items()}}
+
+
+@app.post("/api/singer/install")
+def singer_installa() -> dict:
+    """Il motore di canto (onnxruntime in un ambiente a parte) + il voicebank Chiaki dalla sua pagina."""
+    if _SINGER["running"]:
+        raise HTTPException(409, "already installing")
+    _SINGER.update(running=True, log=[], error="", done=False)
+    threading.Thread(target=_singer_lavoro, daemon=True).start()
+    return singer_stato()
 
 
 @app.get("/api/applio")

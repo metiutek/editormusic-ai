@@ -134,6 +134,19 @@ SOUNDS: dict[str, dict] = {
                  "params": {"kick_freq": 55.0, "kick_start": 110.0, "kick_decay": 0.35, "kick_click": 0.2,
                             "snare_tone": 170.0, "snare_decay": 0.2, "snare_noise": 0.6, "hat_tone": 0.3,
                             "crush": 0.35, "gain_db": -1.0}},
+    # ---- voci che cantano (strumento "voice": le sillabe stanno sulle note, vedi sing)
+    "male voice": {"type": "voice", "category": "voice", "desc": "male pop voice, baritone-tenor (C3-G4)",
+                   "params": {"low": 48, "high": 67, "gender": 0.0, "brightness": 0.5, "breath": 0.15,
+                              "vibrato": 24.0}},
+    "female voice": {"type": "voice", "category": "voice", "desc": "female pop voice, alto-mezzo (G3-D5)",
+                     "params": {"low": 55, "high": 74, "gender": 1.0, "brightness": 0.6, "breath": 0.2,
+                                "vibrato": 26.0}},
+    "soft male voice": {"type": "voice", "category": "voice", "desc": "intimate, breathy male voice",
+                        "params": {"low": 48, "high": 64, "gender": -0.2, "brightness": 0.3, "breath": 0.35,
+                                   "vibrato": 14.0, "consonants": 0.9}},
+    "soft female voice": {"type": "voice", "category": "voice", "desc": "intimate, breathy female voice",
+                          "params": {"low": 55, "high": 72, "gender": 1.0, "brightness": 0.4, "breath": 0.4,
+                                     "vibrato": 16.0, "consonants": 0.9}},
 }
 
 

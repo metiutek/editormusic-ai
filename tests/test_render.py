@@ -258,3 +258,70 @@ def test_window_render_matches_full_render(store):
     assert np.abs(win - full[:, a:a + n]).max() < 1e-3
     # il pezzo all'inizio (senza pre-roll) coincide anche lui
     assert np.abs(render.render_window(p, store.base_dir, 0, n) - full[:, :n]).max() < 1e-3
+
+
+def test_le_tracce_pronte_danno_lo_stesso_pezzo(store):
+    # il pre-render in background: il pezzo ritagliato dalle tracce intere e' identico a quello
+    # risintetizzato, e una modifica a una traccia rifa' solo quella
+    store.add_chords("Am F C G", bars=4)
+    store.add_drums("pop", bars=4)
+    p, sr = store.project, store.project.sample_rate
+    render.clear_cache()
+    a, n = int(2.5 * sr), sr
+    vecchio = render.render_window(p, store.base_dir, a, n)
+    render.clear_cache()
+    assert render.prepara(p, store.base_dir) == 2
+    assert np.allclose(render.render_window(p, store.base_dir, a, n), vecchio, atol=1e-5)
+    store.transpose(p.tracks[0].clips[0].id, 2)
+    assert render.prepara(store.project, store.base_dir) == 1
+    assert render.prepara(store.project, store.base_dir) == 0
+
+
+def test_fade_a_tratti_uguale_alla_curva_intera():
+    # la riproduzione a pezzi calcola solo il tratto del fade che le serve
+    for n, fi, fo in ((1000, 100, 0), (1000, 0, 250), (1000, 300, 400), (50, 80, 80), (1000, 1, 1)):
+        g = render._fade(n, fi, fo)
+        for j0, j1 in ((0, n), (37, 612), (n - 5, n), (0, 1)):
+            assert np.allclose(render._fade(n, fi, fo, j0, j1), g[j0:j1], atol=1e-12)
+
+
+def test_clip_audio_a_tratti_uguale_al_render_intero(store, tmp_path):
+    # ogni pezzo ritaglia solo il suo tratto del file (prima copiava tutto il file a ogni pezzo):
+    # offset, giro, trasposizione e fade danno gli stessi campioni del render intero
+    from medit import audio_io
+
+    f = tmp_path / "beat.wav"
+    rng = np.random.default_rng(3)
+    audio_io.write(f, rng.normal(0, 0.2, (2, SR * 5)).astype(np.float32), SR, 24)
+    store.add_audio(path=str(f), name="Loop", detect=False, bars=4)
+    store.add_audio(path=str(f), track="Loop", name="Due", detect=False, bar=6, bars=2)
+    t = store.project.tracks[0]
+    c1, c2 = t.clips[0].id, t.clips[1].id
+    store.set_clip(c1, fade_in=1.0, fade_out=2.0, loop_bars=1, offset=0.3)
+    store.set_clip(c2, fade_out=1.5)
+    store.project.tracks[0].clips[1].transpose = 3
+    p, sr = store.project, store.project.sample_rate
+    t = p.tracks[0]
+    n = render._fine_traccia(p, t, sr)
+    intero = render.render_track_dry(p, t, sr, n, store.base_dir)
+    for a in (0, int(1.7 * sr), int(7.9 * sr), int(10.2 * sr), n - 100):
+        m = min(int(1.3 * sr), n - a)
+        y = render._dry_tratto(p, t, sr, a, m, store.base_dir)
+        assert np.abs(y - intero[:, a:a + m]).max() < 1e-6, a
+
+
+def test_prepara_a_blocchi_uguale_e_si_ferma_a_meta(store, monkeypatch):
+    # il pre-render va a blocchi: stesso suono del render intero, e una modifica nuova
+    # (stop) lo ferma anche a meta' traccia, senza lasciare tracce incomplete tra le pronte
+    monkeypatch.setattr(render, "PREPARA_BLOCCO_S", 1.0)
+    store.add_drums("pop", bars=4)
+    store.add_chords("Am F C G", bars=4, sound="piano")
+    p, sr = store.project, store.project.sample_rate
+    assert render.prepara(p, store.base_dir) == 2
+    for t in p.tracks:
+        piena = render._PIENE[render._chiave_piena(p, t, sr, store.base_dir)]
+        assert np.abs(piena - render.render_track_dry(p, t, sr, piena.shape[-1], store.base_dir)).max() < 1e-6
+    render.clear_cache()
+    chiesto = []
+    assert render.prepara(p, store.base_dir, stop=lambda: chiesto.append(1) or len(chiesto) > 4) == 0
+    assert not render._PIENE

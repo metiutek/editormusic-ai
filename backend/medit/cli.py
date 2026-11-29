@@ -113,6 +113,33 @@ def cmd_uvr(a) -> None:
         _stampa({**uvr.stato(), "models": uvr.modelli()})
 
 
+def cmd_acestep(a) -> None:
+    from . import ace
+
+    try:
+        if a.azione == "install":
+            _stampa(ace.installa(scarica_modelli=not a.no_models))
+        elif a.azione == "download":
+            _stampa(ace.scarica(a.what))
+        else:
+            _stampa({**ace.stato(), "config": ace.config()})
+    except ace.AceError as exc:
+        raise EditError(str(exc)) from exc
+
+
+def cmd_singer(a) -> None:
+    from . import diffsinger
+
+    try:
+        if a.azione == "install":
+            print(f"Chiaki voicebank terms: {diffsinger.CHIAKI_TERMINI}")
+            _stampa(diffsinger.installa(chiaki=not a.no_voicebank))
+        else:
+            _stampa(diffsinger.stato())
+    except diffsinger.SingerError as exc:
+        raise EditError(str(exc)) from exc
+
+
 def cmd_ai(a) -> None:
     from . import ai
 
@@ -149,6 +176,13 @@ def cmd_doctor(a) -> None:
     righe.append(("ComfyUI", c["url"] + (f" (song: {c.get('song_model') or 'no ACE-Step'}, sound: "
                                           f"{c.get('audio_model') or 'no Stable Audio'})" if c["ok"] else " not running"),
                   bool(c["ok"])))
+    ac = st["acestep"]
+    righe.append(("ACE-Step (no ComfyUI)", (ac["python"] + (" - models: " + ", ".join(k for k, v in ac["models"].items() if v)
+                                                            if any(ac["models"].values()) else " - models download on first use"))
+                  if ac["ok"] else "optional: medit acestep install (songs and vocals over a backing, locally)", True))
+    sg = st["singer"]
+    righe.append(("singing voice (sing)", ("DiffSinger - " + ", ".join(sg["voicebanks"])) if sg["ok"] else
+                  "built-in guide voice; optional: medit singer install (natural voice, ~500 MB)", True))
     u = st["uvr"]
     righe.append(("stems (UVR)", (u["python"] if u["ok"] else u["hint"]) + f" - models: {', '.join(u['models']) or 'none'}",
                   u["ok"]))
@@ -273,6 +307,16 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("uvr", help="Ultimate Vocal Remover models: list them, or install the runner")
     s.add_argument("azione", choices=["models", "install"], nargs="?", default="models")
     s.set_defaults(fn=cmd_uvr)
+    s = sub.add_parser("acestep", help="ACE-Step 1.5 without ComfyUI: status, install, or download models")
+    s.add_argument("azione", choices=["status", "install", "download"], nargs="?", default="status")
+    s.add_argument("what", choices=["song", "vocals"], nargs="?", default="song",
+                   help="download: song (turbo model) or vocals (base model, for vocals over a backing)")
+    s.add_argument("--no-models", action="store_true", help="install: do not download the song models now")
+    s.set_defaults(fn=cmd_acestep)
+    s = sub.add_parser("singer", help="the singing engine for sing (DiffSinger voicebanks): status or install")
+    s.add_argument("azione", choices=["status", "install"], nargs="?", default="status")
+    s.add_argument("--no-voicebank", action="store_true", help="install: only the engine, not the Chiaki voicebank")
+    s.set_defaults(fn=cmd_singer)
     s = sub.add_parser("ai", help="what AI is available here")
     s.set_defaults(fn=cmd_ai)
     s = sub.add_parser("doctor", help="check what is installed")

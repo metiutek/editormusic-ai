@@ -18,17 +18,20 @@ import copy
 import json
 import math
 import os
+import re
 import shutil
 import threading
 import time
 import uuid
 from contextlib import contextmanager
+from dataclasses import replace as _copia
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from . import ai, analyze, audio_io, cloud, comfy, midi_io, presets, render, separa, synth, theory, trascrivi, uvr, voce
+from . import (ace, ai, analyze, audio_io, canto, cloud, comfy, diffsinger, midi_io, presets, render, separa, synth, theory,
+               trascrivi, uvr, voce)
 from . import effects as fx
 from .model import (
     AUDIO_EXTS,
@@ -72,6 +75,44 @@ _NATIVI = {".wav", ".flac", ".ogg", ".mp3", ".aif", ".aiff"}
 
 class EditError(ValueError):
     """Errore di editing con messaggio comprensibile all'utente."""
+
+
+def porta_asset(path: str, vecchia_base: str | None, nuova_base: str | None,
+                mappa: list[tuple[str, str]]) -> str:
+    """Il percorso di un asset quando la canzone si sposta da ``vecchia_base`` a
+    ``nuova_base`` e le cartelle di ``mappa`` (da, a) si sono spostate con lei.
+    Relativo alla cartella nuova se ci sta dentro, se no assoluto (il file resta dov'e')."""
+    q = Path(path)
+    if not q.is_absolute():
+        if not vecchia_base:
+            return path
+        q = Path(vecchia_base) / q
+    q = q.resolve()
+    for da, verso in mappa:
+        try:
+            q = Path(verso).resolve() / q.relative_to(Path(da).resolve())
+            break
+        except ValueError:
+            continue
+    if nuova_base:
+        try:
+            return q.relative_to(Path(nuova_base).resolve()).as_posix()
+        except ValueError:
+            pass
+    return str(q)
+
+
+def porta_documento(dati: dict, vecchia_base: str | None, nuova_base: str | None,
+                    mappa: list[tuple[str, str]]) -> int:
+    """Applica ``porta_asset`` agli asset di un documento (dict); quanti ne ha cambiati."""
+    n = 0
+    for a in dati.get("assets") or []:
+        if isinstance(a, dict) and a.get("path"):
+            nuovo = porta_asset(a["path"], vecchia_base, nuova_base, mappa)
+            if nuovo != a["path"]:
+                a["path"] = nuovo
+                n += 1
+    return n
 
 
 def _home() -> Path:
@@ -203,6 +244,19 @@ class Store:
     @property
     def base_dir(self) -> str | None:
         return str(Path(self.path).parent) if self.path else None
+
+    def trasloca(self, dest: str, mappa: list[tuple[str, str]]) -> None:
+        """La canzone e' stata spostata su disco (``progetti.py``): il percorso e gli asset la
+        seguono, anche negli stati dell'undo. La musica non cambia: niente passo di undo."""
+        with self.lock:
+            vecchia = self.base_dir
+            nuova = str(Path(dest).resolve().parent)
+            for x in self.project.assets:
+                x.path = porta_asset(x.path, vecchia, nuova, mappa)
+            for d in (*self._undo, *self._redo):
+                porta_documento(d, vecchia, nuova, mappa)
+            self.path = str(Path(dest).resolve())
+            self.save()
 
     def assets_dir(self) -> Path:
         """Dove finiscono le rese, gli stem, le generazioni."""
@@ -429,13 +483,15 @@ class Store:
 
     @staticmethod
     def _note_list(c: Clip) -> list:
-        return [[theory.pitch_name(n.pitch), _r(n.start), _r(n.length), n.velocity]
+        # le note cantate portano in fondo anche la sillaba (e i segni di espressione)
+        return [[theory.pitch_name(n.pitch), _r(n.start), _r(n.length), n.velocity,
+                 *([n.lyric or "a", n.expr] if n.expr else [n.lyric] if n.lyric else [])]
                 for n in sorted(c.notes, key=lambda n: (n.start, n.pitch))]
 
     def get_notes(self, clip: str) -> dict:
         t, c = self._clip(clip, edit=False)
         return {"clip": c.id, "track": t.name, "bar": self._bar(c.start), "bars": _r(c.length / self.bpb, 3),
-                "format": "[pitch, start_beat, length_beats, velocity] - start from the clip start",
+                "format": "[pitch, start_beat, length_beats, velocity(, lyric, expr)] - start from the clip start",
                 "notes": self._note_list(c)}
 
     # ---- ricerca -------------------------------------------------------
@@ -657,15 +713,18 @@ class Store:
         return f"{t.name} {len(t.clips) + 1}"
 
     def _norm_note(self, n: Any) -> Note:
+        extra: dict = {}
         try:
             if isinstance(n, (list, tuple)):
                 pitch, start, length = n[0], n[1], n[2]
                 vel = n[3] if len(n) > 3 else 100
+                extra = {k: str(v) for k, v in zip(("lyric", "expr"), n[4:6]) if v}
             elif isinstance(n, dict):
                 pitch = n.get("pitch", n.get("note"))
                 start = n.get("start", n.get("time", 0))
                 length = n.get("length", n.get("duration", n.get("len", 1)))
                 vel = n.get("velocity", n.get("vel", 100))
+                extra = {k: str(n[k]) for k in ("lyric", "expr") if n.get(k)}
             else:
                 raise TypeError
             p = theory.parse_pitch(pitch)
@@ -676,7 +735,7 @@ class Store:
             raise EditError(f"note {n!r}: length must be > 0 beats")
         if float(start) < 0:
             raise EditError(f"note {n!r}: start must be >= 0 (beats from the clip start)")
-        return Note(pitch=p, start=_r(start), length=_r(length), velocity=int(np.clip(int(vel), 1, 127)))
+        return Note(pitch=p, start=_r(start), length=_r(length), velocity=int(np.clip(int(vel), 1, 127)), **extra)
 
     def add_clip(self, track: str, bar: float = 1, bars: float | None = None, name: str | None = None,
                  notes: list | None = None, melody: str | None = None, loop_bars: float = 0) -> dict:
@@ -843,8 +902,8 @@ class Store:
             # con un loop le ripetizioni diventano note vere, se no la destra ripartirebbe dall'inizio
             note = self._note_espanse(c, rel + b.length) if c.loop_length else list(c.notes)
             c.loop_length = b.loop_length = 0.0
-            c.notes = [Note(n.pitch, n.start, _r(min(n.length, rel - n.start)), n.velocity) for n in note if n.start < rel]
-            b.notes = [Note(n.pitch, _r(n.start - rel), n.length, n.velocity) for n in note if n.start >= rel]
+            c.notes = [_copia(n, length=_r(min(n.length, rel - n.start))) for n in note if n.start < rel]
+            b.notes = [_copia(n, start=_r(n.start - rel)) for n in note if n.start >= rel]
         else:
             if c.loop_length:
                 L = self.project.beat_to_s(c.loop_length)
@@ -874,7 +933,7 @@ class Store:
                     continue
                 s = k * L + n.start
                 if s < length:
-                    out.append(Note(n.pitch, _r(s), n.length, n.velocity))
+                    out.append(_copia(n, start=_r(s)))
         return out
 
     def duplicate_clip(self, clip: str, times: int = 1, bar: float | None = None) -> dict:
@@ -924,7 +983,7 @@ class Store:
                             n.loop_length = 0.0
                         else:
                             note = list(c.notes)
-                        n.notes = [Note(x.pitch, _r(x.start - taglio), _r(min(x.length, fine - c.start - x.start)), x.velocity)
+                        n.notes = [_copia(x, start=_r(x.start - taglio), length=_r(min(x.length, fine - c.start - x.start)))
                                    for x in note if taglio <= x.start < fine - c.start]
                     else:
                         n.offset = c.offset + self.project.beat_to_s(taglio) * 2 ** (c.transpose / 12)
@@ -1329,6 +1388,237 @@ class Store:
                 bar += float(d["bars"])
         return {"sections": fatte, "total_bars": bar - start_bar}
 
+    # ---- canto ----------------------------------------------------------
+    def _mappa_accordi(self, da: float, a: float, passo: float | None = None) -> list[tuple[float, float, str, list[int]]]:
+        """Accordi della base in [da, a) beat, a mezza battuta: dalle note delle tracce MIDI
+        (non batteria, non voce) e dal cromagramma delle tracce audio. Segmenti uguali si uniscono."""
+        p = self.project
+        passo = passo or max(1.0, self.bpb / 2)
+        n_seg = max(1, int(math.ceil((a - da) / passo - 1e-9)))
+        pesi = np.zeros((n_seg, 12))
+        bassi: list[int | None] = [None] * n_seg
+        sr = p.sample_rate
+        udibili = render.audible(p)
+        for t in p.tracks:
+            if t.id not in udibili or t.role == "vocal":
+                continue
+            if t.kind == "midi" and t.instrument is not None and t.instrument.type not in ("drums", "voice"):
+                for c in t.clips:
+                    if c.muted:
+                        continue
+                    note = self._note_espanse(c, c.length) if c.loop_length else c.notes
+                    for nt in note:
+                        b0 = c.start + nt.start
+                        b1 = c.start + min(nt.start + nt.length, c.length)
+                        p_ = nt.pitch + c.transpose
+                        for k in range(max(0, int((b0 - da) // passo)), min(n_seg, int(math.ceil((b1 - da) / passo)))):
+                            s0, s1 = da + k * passo, da + (k + 1) * passo
+                            ov = min(b1, s1) - max(b0, s0)
+                            if ov > 0:
+                                pesi[k, p_ % 12] += ov * nt.velocity / 100
+                                if bassi[k] is None or p_ < bassi[k]:
+                                    bassi[k] = p_
+            elif t.kind == "audio" and any(not c.muted for c in t.clips):
+                n = render.beat_sample(p, a, sr) + sr
+                y = render.render_track_dry(p, t, sr, n, self.base_dir)
+                for k in range(n_seg):
+                    i0 = render.beat_sample(p, da + k * passo, sr)
+                    i1 = render.beat_sample(p, da + (k + 1) * passo, sr)
+                    c12 = analyze.chroma_bande(y[:, i0:i1], sr)
+                    if c12.sum() > 1e-6:
+                        pesi[k] += c12 / c12.sum() * 4 * passo
+        out: list[tuple[float, float, str, list[int]]] = []
+        for k in range(n_seg):
+            r = analyze.detect_chord(pesi[k], bassi[k])
+            nome, pcs = r if r else ("N.C.", [])
+            s0 = da + k * passo
+            if out and out[-1][2] == nome:
+                out[-1] = (out[-1][0], s0 + passo, nome, pcs)
+            else:
+                out.append((s0, s0 + passo, nome, pcs))
+        return out
+
+    def backing_map(self, bar: float = 1, bars: float | None = None) -> dict:
+        """La base in poche righe, per scriverci sopra la voce: tonalita', tempo, sezioni e
+        accordi battuta per battuta ("Am F C G-D" = due accordi nella stessa battuta)."""
+        p = self.project
+        da = self._beat(bar)
+        a = da + self._bars(bars) if bars else max(p.end_beat(), da + self.bpb)
+        mappa = self._mappa_accordi(da, a)
+        n_bar = int(math.ceil((a - da) / self.bpb - 1e-9))
+
+        def accordo_in(b: float) -> str:
+            for s0, s1, nome, _ in mappa:
+                if s0 <= b + 1e-6 < s1:
+                    return nome
+            return "N.C."
+
+        per_bar = []
+        for i in range(n_bar):
+            b0 = da + i * self.bpb
+            nomi = []
+            for x in np.arange(b0, b0 + self.bpb - 1e-6, max(1.0, self.bpb / 2)):
+                nm = accordo_in(float(x))
+                if not nomi or nomi[-1] != nm:
+                    nomi.append(nm)
+            per_bar.append("-".join(nomi))
+        righe = []
+        sezioni = sorted(p.sections, key=lambda s: s.start)
+        coperte = set()
+        for s in sezioni:
+            i0 = max(0, int(round((s.start - da) / self.bpb)))
+            i1 = min(n_bar, int(round((s.end - da) / self.bpb)))
+            if i1 <= i0:
+                continue
+            coperte.update(range(i0, i1))
+            testo = f" ({len([r for r in s.lyrics.splitlines() if r.strip()])} lyric lines)" if s.lyrics.strip() else ""
+            righe.append(f"{s.name} {int(bar) + i0}-{int(bar) + i1 - 1}{testo}: " + " ".join(per_bar[i0:i1]))
+        resto = [i for i in range(n_bar) if i not in coperte]
+        if resto and not righe:
+            righe.append(f"{int(bar)}-{int(bar) + n_bar - 1}: " + " ".join(per_bar))
+        elif resto:
+            righe.append(f"bars outside sections: {', '.join(str(int(bar) + i) for i in resto[:16])}")
+        voce = [t.name for t in p.tracks if t.instrument is not None and t.instrument.type == "voice"]
+        out = {"key": f"{p.key} {p.mode}", "bpm": p.bpm, "time_sig": f"{p.time_sig[0]}/{p.time_sig[1]}",
+               "bars": f"{int(bar)}-{int(bar) + n_bar - 1}", "map": "\n".join(righe)}
+        if voce:
+            out["voice_tracks"] = voce
+        return out
+
+    def _traccia_voce(self, track: str | None, voice: str | None) -> Track:
+        if track:
+            try:
+                t = self.project.track(track)
+            except KeyError:
+                t = None
+            if t is not None:
+                if t.kind != "midi":
+                    raise EditError(f"{t.name!r} is an {t.kind} track: singing needs a MIDI track with a voice")
+                if voice or t.instrument is None or t.instrument.type != "voice":
+                    t.instrument = self._instrument(voice or "male voice", None, None)
+                    t.role = "vocal"
+                return t
+        if not track:
+            for t in self.project.tracks:
+                if t.instrument is not None and t.instrument.type == "voice":
+                    if voice:
+                        t.instrument = self._instrument(voice, None, None)
+                    return t
+        r = self.add_track(kind="midi", name=track or "Vocals", sound=voice or "male voice", role="vocal")
+        t = self.project.track(r["id"])
+        try:
+            self.apply_chain(t.id, "vocal")
+        except EditError:
+            pass
+        return t
+
+    def sing(self, text: str | None = None, track: str | None = None, voice: str | None = None,
+             language: str | None = None, engine: str | None = None, bar: float | None = None,
+             bars: float | None = None, seed: int = 0) -> dict:
+        """Una voce che canta sulla base. ``text``: una frase per riga, ``battuta | sillabe | note``
+        (le note si possono omettere: le compone medit sugli accordi); senza ``text`` si cantano
+        i testi delle sezioni. Le frasi riscrivono quello che la traccia aveva in quei punti."""
+        p = self.project
+        with self._edit():
+            t = self._traccia_voce(track, voice)
+            par = t.instrument.params
+            if language:
+                par["language"] = str(language)
+            if engine:
+                if engine not in (*canto.MOTORI, "auto"):
+                    raise EditError(f"unknown singing engine {engine!r}; available: auto, {', '.join(canto.MOTORI)}")
+                par["engine"] = engine
+            vp = synth.merged("voice", par)
+            lingua = str(vp["language"])
+            basso, alto = int(vp["low"]), int(vp["high"])
+            try:
+                if text and text.strip():
+                    frasi = canto.parse_testo(text, lingua, self.bpb)
+                else:
+                    frasi = self._frasi_dalle_sezioni(lingua, bar, bars)
+            except canto.CantoError as exc:
+                raise EditError(str(exc)) from exc
+            inizi: list[float] = []
+            cur = self._beat(bar) if bar else 0.0
+            for f in frasi:
+                inizi.append(self._beat(f.bar) if f.bar is not None else cur)
+                cur = inizi[-1] + (sum(x.length for x in f.note) if f.note else 2 * self.bpb)
+                cur = math.ceil(cur / (self.bpb / 2) - 1e-9) * (self.bpb / 2)
+            fine_mappa = max([s + 4 * self.bpb for s in inizi] + [p.end_beat()])
+            mappa = self._mappa_accordi(0.0, fine_mappa)
+
+            def accordi(b: float) -> list[int]:
+                for s0, s1, _, pcs in mappa:
+                    if s0 <= b + 1e-6 < s1:
+                        return pcs
+                return []
+
+            scala = theory.scale_pcs(p.key, p.mode)
+            rapporto, tot_note = [], 0
+            for i, (f, s) in enumerate(zip(frasi, inizi)):
+                if f.note is None:
+                    lim = inizi[i + 1] if i + 1 < len(inizi) else None
+                    sez = next((x for x in p.sections if x.start - 1e-6 <= s < x.end), None)
+                    if lim is None or lim <= s:
+                        lim = min(sez.end, s + 2 * self.bpb) if sez else s + 2 * self.bpb
+                        lim = max(lim, s + self.bpb)
+                    alza = 3 if sez and re.search(r"chorus|ritornello|hook|refrain", sez.name, re.I) else 0
+                    f.note = canto.componi(f.sillabe, lim - s, accordi, scala, basso, alto, s, self.bpb, alza,
+                                           seed + i)
+                note, fatto = canto.note_clip(f.sillabe, f.note)
+                if not note:
+                    raise EditError(f"line {f.riga}: no notes to sing")
+                fine = s + max(n["start"] + n["length"] for n in note)
+                # la frase prende il posto di quello che c'era li' sulla traccia
+                for c in list(t.clips):
+                    if c.start < fine - 1e-6 and c.end > s + 1e-6:
+                        t.clips.remove(c)
+                lunghezza = max(n["start"] + n["length"] for n in note)
+                c = Clip(id=new_id("C"), name=f.testo[:40], kind="midi", start=_r(s), length=_r(lunghezza),
+                         notes=[self._norm_note(n) for n in note])
+                t.clips.append(c)
+                tot_note += len(note)
+                avvisi = fatto + canto.controlla(note, s, accordi, basso, alto, self.bpb)
+                riga = f"{self._bar(s):g} {f.testo[:30]}"
+                if avvisi:
+                    rapporto.append(f"{riga}: " + "; ".join(avvisi))
+            t.clips.sort(key=lambda c: c.start)
+        nome_motore, _ = canto.motore(vp)
+        out = {"track": t.name, "track_id": t.id, "phrases": len(frasi), "notes": tot_note,
+               "bars": f"{self._bar(min(inizi)):g}-{self._bar(max(c.end for c in t.clips)):g}",
+               "engine": nome_motore, "report": rapporto or ["ok"]}
+        if nome_motore == "guide":
+            out["note"] = ("built-in guide voice (rough, for sketching). " + diffsinger.stato().get("hint", "")
+                           + "; the notes and lyrics stay the same")
+        else:
+            out["credit"] = "Vocal: Chiaki" if "chiaki" in str(vp.get("voicebank") or "chiaki").lower() else None
+        return out
+
+    def _frasi_dalle_sezioni(self, lingua: str, bar: float | None, bars: float | None) -> list:
+        """Senza testo: ogni riga del testo di una sezione e' una frase, distribuite nella sezione."""
+        da = self._beat(bar) if bar else 0.0
+        a = da + self._bars(bars) if bars else float("inf")
+        out = []
+        for s in sorted(self.project.sections, key=lambda s: s.start):
+            if s.end <= da + 1e-6 or s.start >= a - 1e-6 or not s.lyrics.strip():
+                continue
+            righe = [r.strip() for r in s.lyrics.splitlines()
+                     if r.strip() and not re.fullmatch(r"\[[^\]]*\]", r.strip())]
+            if not righe:
+                continue
+            passo = max(self.bpb, math.floor(s.length / len(righe) / self.bpb) * self.bpb)
+            for k, r in enumerate(righe):
+                b = s.start + k * passo
+                if b >= s.end - 1e-6:
+                    break
+                syl = canto.sillaba_testo(r.replace("|", " "), lingua)
+                if syl:
+                    out.append(canto.Frase(riga=k + 1, bar=self._bar(b), testo=r, sillabe=syl, note=None))
+        if not out:
+            raise EditError("nothing to sing: pass text (one phrase per line) or add lyrics to the sections "
+                            "(set_lyrics / structure)")
+        return out
+
     # ---- effetti -------------------------------------------------------
     def _catena(self, target: str) -> tuple[list[Effect], str, Track | None]:
         if str(target).lower() == "master":
@@ -1667,10 +1957,15 @@ class Store:
         self.project.assets.append(a)
         return a
 
-    def _testo_canzone(self) -> str:
-        """Il testo delle sezioni nel formato a etichette di ACE-Step: [Verse] / [Chorus]..."""
+    def _testo_canzone(self, da: float | None = None, a: float | None = None) -> str:
+        """Il testo delle sezioni nel formato a etichette di ACE-Step: [Verse] / [Chorus]...
+        Con ``da``/``a`` (beat) solo le sezioni che cadono in quel tratto."""
         blocchi = []
         for s in sorted(self.project.sections, key=lambda s: s.start):
+            if da is not None and s.end <= da + 1e-6:
+                continue
+            if a is not None and s.start >= a - 1e-6:
+                continue
             if s.lyrics.strip():
                 blocchi.append(f"[{s.name.strip().title()}]\n{s.lyrics.strip()}")
         return "\n\n".join(blocchi)
@@ -1710,6 +2005,10 @@ class Store:
             if motore == "comfyui":
                 data, ext = comfy.generate_song(prompt.strip(), testo or "[Instrumental]", seconds, p.bpm, chiave,
                                                 p.time_sig[0], language, seed), ".flac"
+            elif motore == "acestep":
+                f, _ = ace.generate_song(prompt.strip(), testo or "[Instrumental]", seconds, p.bpm, chiave,
+                                         p.time_sig[0], language, seed, self._cartella_ia(), instrumental)
+                data, ext = f, f.suffix
             else:
                 descr = f"{prompt.strip()}. {p.bpm:g} BPM, key of {chiave}."
                 if instrumental:
@@ -1717,11 +2016,13 @@ class Store:
                 elif testo:
                     descr += f" Sung lyrics:\n{testo}"
                 data, ext = cloud.genera(motore, descr, seconds)
-        except (comfy.ComfyError, cloud.CloudError) as exc:
+        except (comfy.ComfyError, cloud.CloudError, ace.AceError) as exc:
             raise EditError(str(exc)) from exc
         with self._edit():
             a = self._asset_da(data, name or "AI song", ext, f"{motore}: {prompt.strip()[:200]}")
             r = self.add_audio(asset=a.id, track=track, bar=bar, name=name or "AI song")
+        if motore == "acestep":
+            shutil.rmtree(data.parent, ignore_errors=True)
         return {**r, "backend": motore, "seconds": round(a.duration, 2), "lyrics_used": bool(testo and not instrumental)}
 
     def generate_audio(self, prompt: str, bars: float | None = None, seconds: float | None = None, bar: float = 1,
@@ -1742,14 +2043,151 @@ class Store:
         try:
             if motore == "comfyui":
                 data, ext = comfy.generate_audio(descr, seconds, s=seed), ".flac"
+            elif motore == "acestep":
+                # ACE-Step fa musica, non effetti: strumentale, almeno 10 s (la clip prende solo le battute chieste)
+                chiave = f"{p.key} {p.mode if p.mode in ('major', 'minor') else 'major'}"
+                f, _ = ace.generate_song(descr, "[Instrumental]", max(10.0, seconds), p.bpm, chiave, p.time_sig[0],
+                                         "unknown", seed, self._cartella_ia(), instrumental=True)
+                data, ext = f, f.suffix
             else:
                 data, ext = cloud.genera(motore, descr, seconds)
-        except (comfy.ComfyError, cloud.CloudError) as exc:
+        except (comfy.ComfyError, cloud.CloudError, ace.AceError) as exc:
             raise EditError(str(exc)) from exc
         with self._edit():
             a = self._asset_da(data, name or prompt.strip()[:30], ext, f"{motore}: {prompt.strip()[:200]}")
             r = self.add_audio(asset=a.id, track=track, bar=bar, bars=bars, name=name or prompt.strip()[:30])
+        if motore == "acestep":
+            shutil.rmtree(data.parent, ignore_errors=True)
         return {**r, "backend": motore, "seconds": round(a.duration, 2)}
+
+    def _cartella_ia(self) -> Path:
+        d = self.assets_dir() / "ai_tmp" / uuid.uuid4().hex[:8]
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _voce_da_mix(self, f: Path, outdir: Path) -> Path:
+        """La voce di un mix generato (UVR o Demucs, quello che c'e')."""
+        motore = self._motore_stem("auto")
+        try:
+            stems = (uvr.separa(f, outdir) if motore == "uvr" else separa.separa(f, outdir, two_stems=True))
+        except (uvr.UvrError, separa.SeparaError) as exc:
+            raise EditError(str(exc)) from exc
+        for k, v in stems.items():
+            n = k.lower().replace(" ", "_")
+            if "vocal" in n and not n.startswith(("no_", "instrumental")):
+                return v
+        raise EditError(f"the separation gave no vocal stem ({', '.join(stems)})")
+
+    @staticmethod
+    def _somiglianza(x: np.ndarray, y: np.ndarray) -> float:
+        """Quanto ``x`` contiene ``y`` (correlazione dei segnali mono, 0-1): una voce isolata sta
+        vicino a 0 contro la sua base, un mix che rifa' la base sta in alto."""
+        a = np.asarray(x, dtype=np.float64)
+        b = np.asarray(y, dtype=np.float64)
+        a = a.mean(axis=0) if a.ndim > 1 else a
+        b = b.mean(axis=0) if b.ndim > 1 else b
+        n = min(a.shape[-1], b.shape[-1])
+        if n == 0:
+            return 0.0
+        a, b = a[:n], b[:n]
+        den = float(np.linalg.norm(a) * np.linalg.norm(b))
+        return abs(float(np.dot(a, b)) / den) if den > 0 else 0.0
+
+    def generate_vocals(self, prompt: str, lyrics: str | None = None, clip: str | None = None,
+                        bar: float | None = None, bars: float | None = None, backend: str = "auto",
+                        language: str = "en", seed: int = -1, name: str | None = None, part: str = "vocals",
+                        isolate: bool | None = None) -> dict:
+        """Text to sing: una voce cantata (o un'altra parte) generata SOPRA una base che c'e' gia'.
+
+        La base e' una clip audio (``clip``) oppure la canzone stessa, renderizzata da ``bar`` per
+        ``bars`` battute (default: tutta). Il testo: ``lyrics`` o quello delle sezioni che cadono li'.
+        Motori: ``acestep`` (ACE-Step 1.5 di medit, compito lego: genera solo la parte) oppure
+        ``comfyui`` (audio -> audio, poi la voce si separa con UVR/Demucs). Nuova traccia allineata;
+        la base non si tocca."""
+        p = self.project
+        if not prompt or not prompt.strip():
+            raise EditError("describe the voice: gender, style, mood, e.g. 'warm female pop vocal, breathy'")
+        if part not in ace.TRACCE:
+            raise EditError(f"part must be one of {', '.join(ace.TRACCE)}")
+        try:
+            motore = ai.scegli(backend, "vocals")
+        except ai.AIError as exc:
+            raise EditError(str(exc)) from exc
+        if motore == "comfyui" and part != "vocals":
+            raise EditError("ComfyUI can only add vocals; other parts need backend='acestep'")
+        sr = p.sample_rate
+        if clip:
+            _, c, base = self._audio_clip(clip)
+            inizio, fine = c.start, c.end
+            base = base[:, :max(1, render.beat_sample(p, fine, sr) - render.beat_sample(p, inizio, sr))]
+            origine = c.name or c.id
+        else:
+            inizio = self._beat(bar or 1)
+            fine = self._beat((bar or 1) + bars) if bars else render.song_beats(p)
+            if fine <= inizio:
+                raise EditError("nothing to sing over: the song is empty there (add tracks, or pass clip=)")
+            base = render.render(p, self.base_dir, start_beat=inizio, end_beat=fine)
+            origine = f"the song, bars {self._bar(inizio):g}-{self._bar(fine):g}"
+        secondi = base.shape[-1] / sr
+        if secondi < 3 or not np.any(np.abs(base) > 1e-4):
+            raise EditError(f"the backing ({origine}) is silent or shorter than 3 s")
+        if secondi > 600:
+            raise EditError("the backing is longer than 10 minutes: pass bar= and bars= for a part of it")
+        testo = lyrics if lyrics is not None else self._testo_canzone(inizio, fine)
+        if part in ("vocals", "backing_vocals") and not (testo or "").strip():
+            raise EditError("no lyrics: pass lyrics= or write them in the sections (set_lyrics)")
+        chiave = f"{p.key} {p.mode if p.mode in ('major', 'minor') else 'major'}"
+        lavoro = self._cartella_ia()
+        src = lavoro / "backing.wav"
+        audio_io.write(src, base, sr, 24)
+        stile = prompt.strip()
+        info: dict = {}
+        try:
+            if motore == "acestep":
+                f, info = ace.generate_vocals(src, stile, testo or "", p.bpm, chiave, p.time_sig[0], language, seed,
+                                              lavoro, part)
+            else:
+                data = comfy.generate_vocals(src.read_bytes(), f"{stile}, vocals", testo, secondi, p.bpm, chiave,
+                                             p.time_sig[0], language, seed)
+                f = lavoro / "mix.flac"
+                f.write_bytes(data)
+            uscita = audio_io.load(f, sr)
+        except (comfy.ComfyError, ace.AceError, audio_io.AudioError) as exc:
+            shutil.rmtree(lavoro, ignore_errors=True)
+            raise EditError(str(exc)) from exc
+        quanto = round(self._somiglianza(uscita, base), 2)
+        # ComfyUI rifa' tutto il mix: la voce va sempre separata. Il lego di ACE-Step da' la parte sola;
+        # se il risultato contiene ancora la base (somiglianza alta) e c'e' un separatore, si separa.
+        separabile = bool(uvr.python() or separa.python())
+        if motore == "comfyui":
+            if not separabile:
+                shutil.rmtree(lavoro, ignore_errors=True)
+                raise EditError("ComfyUI returns a full new mix: to keep only the voice medit needs a stem separator "
+                                "(`medit uvr install`), or use backend='acestep'")
+            isola = True
+        else:
+            isola = (quanto > 0.35 and separabile) if isolate is None else bool(isolate)
+        try:
+            if isola:
+                f = self._voce_da_mix(f, lavoro / "stems")
+            etichetta = name or ("AI vocals" if part == "vocals" else f"AI {part.replace('_', ' ')}")
+            with self._edit():
+                a = self._asset_da(f, etichetta, f.suffix, f"{motore} {part} over {origine}: {stile[:160]}")
+                r = self.add_track(kind="audio", name=etichetta[:40], role="vocal" if "vocal" in part else "")
+                nc = Clip(id=new_id("C"), name=etichetta, kind="audio", start=inizio,
+                          length=_r(min(fine - inizio, p.s_to_beat(a.duration))), asset=a.id)
+                self.project.track(r["id"]).clips.append(nc)
+        finally:
+            shutil.rmtree(lavoro, ignore_errors=True)
+        out = {"track": r["name"], "track_id": r["id"], "clip": nc.id, "backend": motore, "part": part,
+               "over": origine, "bar": self._bar(inizio), "seconds": round(a.duration, 2),
+               "lyrics_used": bool((testo or "").strip()), "isolated": isola, "backing_similarity": quanto}
+        if info:
+            out["engine"] = info
+        if not isola and quanto > 0.35:
+            out["warning"] = ("the result still seems to contain the backing (doubled): install a stem separator "
+                              "(`medit uvr install`) and retry with isolate=true")
+        return out
 
     # nomi e ruoli delle tracce per gli stem di Demucs e di UVR
     _STEM_NOMI = {"vocals": ("Vocals", "vocal"), "drums": ("Drums", "drums"), "bass": ("Bass", "bass"),

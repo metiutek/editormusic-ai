@@ -1,7 +1,7 @@
 // IA: cosa c'e' su questo computer, le chiavi dei servizi in rete, e le stesse
-// operazioni dell'agente (generate_song, generate_audio, separate_stems con UVR o
-// Demucs, voice_cover, audio_to_midi, convert_voice). Tutto finisce su tracce nuove.
-// Applio si puo' anche aprire intero, dentro l'editor.
+// operazioni dell'agente (generate_song, generate_vocals, generate_audio, separate_stems
+// con UVR o Demucs, voice_cover, audio_to_midi, convert_voice). Tutto finisce su tracce
+// nuove. Applio si puo' anche aprire intero, dentro l'editor; ACE-Step si installa da qui.
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Modal } from './Dialogs.jsx'
@@ -65,6 +65,52 @@ function ApplioUI({ onClose }) {
   )
 }
 
+// ACE-Step 1.5 senza ComfyUI: installazione e download dei modelli, con il log dal server
+function AceStep({ st, onDone }) {
+  const [job, setJob] = useState(null)
+  const [err, setErr] = useState('')
+  const timer = useRef(null)
+  const segui = () => {
+    clearInterval(timer.current)
+    timer.current = setInterval(() => api('/api/ai/acestep').then(r => {
+      setJob(r.job)
+      if (!r.job.running) { clearInterval(timer.current); onDone() }
+    }).catch(e => setErr(e.message)), 1500)
+  }
+  useEffect(() => {
+    api('/api/ai/acestep').then(r => { setJob(r.job); if (r.job.running) segui() }).catch(() => {})
+    return () => clearInterval(timer.current)
+  }, [])
+  const avvia = async azione => {
+    setErr('')
+    try { const r = await api(`/api/ai/acestep/${azione}`, { body: {} }); setJob(r.job); segui() } catch (e) { setErr(e.message) }
+  }
+  const occupato = !!job?.running
+  return (
+    <div className="ai-services">
+      {!st.ok ? <>
+        <p className="hint">Songs, and vocals sung over your own backing track, without ComfyUI. medit downloads ACE-Step 1.5
+          and its Python environment into ~/.medit/acestep (~6 GB), then the song models (~5 GB). An NVIDIA GPU with 4 GB+ is enough (slow but it works).</p>
+        <button className="primary" disabled={occupato} onClick={() => avvia('install')}>Install ACE-Step</button>
+      </> : <>
+        <p className="hint">Models: songs {st.models.song ? 'ready' : 'download on first use'}, vocals over a backing {st.models.vocals ? 'ready' : 'download on first use (~5 GB)'}.</p>
+        <div className="row wrap">
+          {!st.models.song && <button disabled={occupato} onClick={() => avvia('song')}>Download song models</button>}
+          {!st.models.vocals && <button disabled={occupato} onClick={() => avvia('vocals')}>Download vocals model</button>}
+        </div>
+      </>}
+      {job && (job.running || job.log?.length > 0) && <>
+        {job.running && <p className="busy">{job.action === 'install' ? 'Installing' : 'Downloading'}… (can take a long time, you can keep working)</p>}
+        <pre className="ai-log">{(job.log || []).slice(-12).join('\n')}</pre>
+      </>}
+      {job?.error && <p className="warn">{job.error}</p>}
+      {err && <p className="warn">{err}</p>}
+    </div>
+  )
+}
+
+const PARTI = ['vocals', 'backing_vocals', 'guitar', 'bass', 'drums', 'keyboard', 'synth', 'strings', 'brass', 'woodwinds', 'percussion', 'fx']
+
 const F0 = ['rmvpe', 'crepe', 'crepe-tiny', 'fcpe', 'hybrid[rmvpe+fcpe]', 'hybrid[crepe+rmvpe]']
 
 export default function AiPanel({ project, selection, run }) {
@@ -74,6 +120,8 @@ export default function AiPanel({ project, selection, run }) {
   const [applio, setApplio] = useState(false)
   const [song, setSong] = useState({ prompt: '', lyrics: '', seconds: '', instrumental: false, backend: 'auto' })
   const [snd, setSnd] = useState({ prompt: '', bars: 4, backend: 'auto' })
+  const [voc, setVoc] = useState({ prompt: '', lyrics: '', over: 'song', bar: 1, bars: '', part: 'vocals', backend: 'auto', language: 'en' })
+  const [aceAperto, setAceAperto] = useState(false)
   const [sep, setSep] = useState({ engine: 'auto', model: '' })
   const [voce, setVoce] = useState({ model: '', pitch: 0, f0_method: 'rmvpe', index_rate: 0.5, protect: 0.33,
     autotune: false, clean: false, formant_shift: 0, split_audio: false })
@@ -182,7 +230,7 @@ export default function AiPanel({ project, selection, run }) {
           <input type="number" placeholder={project.sections.length ? 'length of the form' : 'seconds (60)'} style={{ width: 130 }}
             value={song.seconds} onChange={e => setSong({ ...song, seconds: e.target.value })} />
           <select value={song.backend} onChange={e => setSong({ ...song, backend: e.target.value })}>
-            {['auto', 'comfyui', 'elevenlabs'].map(b => <option key={b}>{b}</option>)}</select>
+            {['auto', 'comfyui', 'acestep', 'elevenlabs'].map(b => <option key={b}>{b}</option>)}</select>
         </div>
         <p className="hint">{project.bpm} BPM, {project.key} {project.mode} from the song.</p>
         <button className="primary" disabled={!song.prompt.trim() || !!lavoro} onClick={() => vai('generate_song', {
@@ -192,13 +240,45 @@ export default function AiPanel({ project, selection, run }) {
       </section>
 
       <section>
+        <h4><Icon name="music" size={13} /> Vocals over a backing</h4>
+        <p className="hint">Text to sing: a voice sung over music you already have — the whole song, a part of it, or the selected audio clip. The backing is not changed.</p>
+        <textarea rows={2} placeholder="the voice — e.g. “warm female soul vocal, intimate”, “raspy male rock vocal”"
+          value={voc.prompt} onChange={e => setVoc({ ...voc, prompt: e.target.value })} />
+        {['vocals', 'backing_vocals'].includes(voc.part) && <textarea rows={3}
+          placeholder={haSezioniTesto ? 'lyrics — empty = the lyrics of the sections it covers' : '[Verse]\nfirst line…\n\n[Chorus]\n…'}
+          value={voc.lyrics} onChange={e => setVoc({ ...voc, lyrics: e.target.value })} />}
+        <div className="row wrap">
+          <select value={voc.over} onChange={e => setVoc({ ...voc, over: e.target.value })} title="What to sing over">
+            <option value="song">over the song</option>
+            <option value="clip" disabled={!audio}>over the selected clip{audio ? '' : ' (select one)'}</option></select>
+          {voc.over === 'song' && <>
+            <label className="mini">From bar <input type="number" min={1} value={voc.bar} onChange={e => setVoc({ ...voc, bar: e.target.value })} /></label>
+            <label className="mini">Bars <input type="number" min={1} placeholder="all" value={voc.bars} onChange={e => setVoc({ ...voc, bars: e.target.value })} /></label>
+          </>}
+        </div>
+        <div className="row wrap">
+          <select value={voc.part} onChange={e => setVoc({ ...voc, part: e.target.value })} title="What to add (instruments: ACE-Step only)">
+            {PARTI.map(p => <option key={p} value={p}>{p.replace('_', ' ')}</option>)}</select>
+          <select value={voc.backend} onChange={e => setVoc({ ...voc, backend: e.target.value })}>
+            {['auto', 'acestep', 'comfyui'].map(b => <option key={b}>{b}</option>)}</select>
+          <input value={voc.language} onChange={e => setVoc({ ...voc, language: e.target.value })} style={{ width: 50 }} title="Language of the lyrics (en, it, es, fr, de, ja…)" />
+        </div>
+        <button className="primary" disabled={!voc.prompt.trim() || !!lavoro || (voc.over === 'clip' && !audio)} onClick={() => vai('generate_vocals', {
+          prompt: voc.prompt, part: voc.part, backend: voc.backend, language: voc.language || 'en',
+          ...(voc.lyrics.trim() && ['vocals', 'backing_vocals'].includes(voc.part) ? { lyrics: voc.lyrics } : {}),
+          ...(voc.over === 'clip' ? { clip: audio.id } : { bar: Number(voc.bar) || 1, ...(voc.bars ? { bars: Number(voc.bars) } : {}) }),
+        }, voc.part === 'vocals' ? 'Singing over the backing' : 'Adding the part')}>{voc.part === 'vocals' ? 'Sing over it' : 'Add the part'}</button>
+        {st && !st.acestep.ok && !st.comfyui.song_model && <p className="hint">Needs ACE-Step: install it below (no ComfyUI needed).</p>}
+      </section>
+
+      <section>
         <h4><Icon name="wave" size={13} /> Sound, loop or effect</h4>
         <input className="wide" placeholder="e.g. “dusty boom bap drum loop”, “warm vinyl crackle pad”, “cinematic riser”"
           value={snd.prompt} onChange={e => setSnd({ ...snd, prompt: e.target.value })} />
         <div className="row">
           <label className="mini">Bars <input type="number" min={1} value={snd.bars} onChange={e => setSnd({ ...snd, bars: e.target.value })} /></label>
           <select value={snd.backend} onChange={e => setSnd({ ...snd, backend: e.target.value })}>
-            {['auto', 'comfyui', 'elevenlabs', 'replicate'].map(b => <option key={b}>{b}</option>)}</select>
+            {['auto', 'comfyui', 'acestep', 'elevenlabs', 'replicate'].map(b => <option key={b}>{b}</option>)}</select>
           <button disabled={!snd.prompt.trim() || !!lavoro} onClick={() => vai('generate_audio', { prompt: snd.prompt, bars: Number(snd.bars), backend: snd.backend }, 'Generating the sound')}>Generate</button>
         </div>
       </section>
@@ -219,6 +299,9 @@ export default function AiPanel({ project, selection, run }) {
             {st.comfyui.audio_hint && <p className="hint">{st.comfyui.audio_hint}</p>}
           </>}
           {!st.comfyui.ok && <p className="hint">{st.comfyui.hint}</p>}
+          <Riga ok={st.acestep.ok} label="ACE-Step (no ComfyUI)">{st.acestep.ok ? 'installed' : 'not installed'}</Riga>
+          <button className="link" onClick={() => setAceAperto(!aceAperto)}><Icon name="gear" size={13} /> {st.acestep.ok ? 'ACE-Step models' : 'Install ACE-Step'}</button>
+          {aceAperto && <AceStep st={st.acestep} onDone={carica} />}
           <Riga ok label="Audio → MIDI">built in</Riga>
           <button className="link" onClick={() => setAperto(!aperto)}><Icon name="gear" size={13} /> Online services (API keys)</button>
           {aperto && <Servizi st={st.cloud} onSaved={c => setSt(s => ({ ...s, cloud: c }))} />}
