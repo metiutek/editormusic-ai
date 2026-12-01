@@ -11,7 +11,7 @@ import { SectionInspector } from './Inspector.jsx'
 import { ClipPanel, MasterKnobs, SoundPanel, TrackPanel } from './Panels.jsx'
 import Mixer from './Mixer.jsx'
 import { Recorder } from './recorder.js'
-import { titleCase } from './util.js'
+import { rigaAl, righeKaraoke, titleCase } from './util.js'
 
 // ---------------------------------------------------------------- nomi e colori
 
@@ -319,22 +319,30 @@ function InputRow({ track, recorder, rec, countdown, armed, onArm, onRecord, pro
   )
 }
 
-// testo della sezione sotto il cursore: da leggere mentre si canta
-function LyricsPane({ project, player }) {
-  const [sec, setSec] = useState(null)
+// gobbo karaoke: la riga che si sta dicendo, grande, che si colora a tempo; sotto la prossima.
+// Le righe delle sezioni stanno sulle battute (righeKaraoke); il colore avanza a ogni frame
+// senza ridisegnare React (una variabile CSS), la riga cambia solo quando cambia.
+function LyricsPane({ project, player, rec, countdown }) {
   const spb = 60 / project.bpm, bpb = (project.time_sig[0] * 4) / project.time_sig[1]
-  const secs = project.sections
+  const righe = useMemo(() => righeKaraoke(project.sections), [project.sections])
+  const [pos, setPos] = useState({ i: -1, next: 0 })
+  const linea = useRef(null)
   useEffect(() => player.onFrame(t => {
-    const bar = t / spb / bpb + 1
-    const s = secs.find(s => bar >= s.bar && bar < s.bar + s.bars)
-    setSec(x => (x?.id === s?.id && x?.lyrics === s?.lyrics ? x : s || null))
-  }), [player, secs, spb, bpb])
-  const prossima = sec ? secs.find(s => s.bar >= sec.bar + sec.bars) : secs[0]
+    const r = rigaAl(righe, t / spb / bpb + 1)
+    setPos(p => (p.i === r.i && p.next === r.next ? p : r))
+    if (linea.current) linea.current.style.setProperty('--p', r.i >= 0 ? (r.progress * 100).toFixed(1) + '%' : '0%')
+  }), [player, righe, spb, bpb])
+  if (!righe.length) return <div className="lyrics-pane"><p className="hint">Write lyrics in a section (click its marker: one line per bar,
+    or <code>5 | line</code> to put a line on bar 5), or ask the Assistant to write them.</p></div>
+  const cur = pos.i >= 0 ? righe[pos.i] : null
+  const prossima = righe[pos.i >= 0 ? pos.i + 1 : pos.next]
+  const prima = pos.i > 0 ? righe[pos.i - 1] : null
   return (
-    <div className="lyrics-pane">
-      <h4>{sec ? sec.name : 'Lyrics'}</h4>
-      {sec?.lyrics ? <pre>{sec.lyrics}</pre> : <p className="hint">{secs.some(s => s.lyrics) ? 'No lyrics in this section.' : 'Write lyrics in a section (click its marker), or ask the Assistant.'}</p>}
-      {prossima?.lyrics && <div className="next"><small>next · {prossima.name}</small><pre>{prossima.lyrics.split('\n')[0]}</pre></div>}
+    <div className="lyrics-pane karaoke">
+      <div className="k-head">{(cur || prossima)?.section}{rec === 'count' && <b className="k-count">{countdown}</b>}</div>
+      {prima && <div className="k-prev">{prima.text}</div>}
+      <div className="k-line" ref={linea}>{cur ? cur.text : prossima ? <span className="k-wait">get ready · bar {Math.floor(prossima.bar0)}</span> : ''}</div>
+      {prossima && <div className="k-next">{prossima.text}</div>}
     </div>
   )
 }
@@ -360,6 +368,10 @@ export default function Dock({ project, sel, view, setView, fxIndex, setFxIndex,
   const [tab, setTab] = useState('effects')
   useEffect(() => { if (clip) setTab('clip') }, [clip?.id])
   useEffect(() => { if (!tabs.some(([k]) => k === tab)) setTab('effects') })
+  // si registra su una traccia audio e c'e' un testo: il gobbo si apre da solo
+  useEffect(() => {
+    if ((rec === 'count' || rec === 'rec') && track?.kind === 'audio' && project.sections.some(s => s.lyrics)) setTab('lyrics')
+  }, [rec])
   const chains = catalog.chains || []
   const nome = mode === 'master' ? 'Master' : mode === 'mixer' ? 'Mixer' : mode === 'section' ? section.name : track.name
 
@@ -393,7 +405,7 @@ export default function Dock({ project, sel, view, setView, fxIndex, setFxIndex,
         {mode === 'track' && tab === 'sound' && <SoundPanel track={track} catalog={catalog} run={run} />}
         {mode === 'track' && tab === 'track' && <TrackPanel track={track} project={project} run={run} />}
         {mode === 'track' && tab === 'clip' && clip && <ClipPanel clip={clip} track={track} project={project} run={run} playheadBar={playheadBar} onOpen={() => onOpenClip(clip.id)} />}
-        {mode === 'track' && tab === 'lyrics' && <LyricsPane project={project} player={player} />}
+        {mode === 'track' && tab === 'lyrics' && <LyricsPane project={project} player={player} rec={rec} countdown={countdown} />}
       </div>
     </div>
   )

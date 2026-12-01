@@ -14,9 +14,13 @@ della UI, analisi dell'agente ed export escono da questo stesso codice.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
+import os
+import sys
+import threading
 import weakref
 from pathlib import Path
 
@@ -110,27 +114,34 @@ def automation_curve(project: Project, points: list[list[float]], n: int, sr: in
 
 _CACHE: dict[str, np.ndarray] = {}
 _CACHE_BYTES = 900_000_000
+# riproduzione, pre-render, analisi ed export rendono in thread diversi: le cache si toccano
+# solo col lucchetto (tenuto per le operazioni sul dizionario, mai mentre si calcola)
+_CACHE_LOCK = threading.Lock()
 
 
 def _cache_get(k: str):
-    v = _CACHE.pop(k, None)
-    if v is not None:
-        _CACHE[k] = v   # in fondo: usato di recente
-    return v
+    with _CACHE_LOCK:
+        v = _CACHE.pop(k, None)
+        if v is not None:
+            _CACHE[k] = v   # in fondo: usato di recente
+        return v
 
 
 def _cache_put(k: str, v: np.ndarray) -> None:
-    peso = sum(x.nbytes for x in _CACHE.values())
-    while _CACHE and peso + v.nbytes > _CACHE_BYTES:
-        peso -= _CACHE.pop(next(iter(_CACHE))).nbytes
-    _CACHE[k] = v
+    with _CACHE_LOCK:
+        _CACHE.pop(k, None)
+        peso = sum(x.nbytes for x in _CACHE.values())
+        while _CACHE and peso + v.nbytes > _CACHE_BYTES:
+            peso -= _CACHE.pop(next(iter(_CACHE))).nbytes
+        _CACHE[k] = v
 
 
 def clear_cache() -> None:
-    _CACHE.clear()
-    _PIENE.clear()
-    synth._NOTE.clear()
-    synth._NOTE_BYTES = 0
+    with _CACHE_LOCK:
+        _CACHE.clear()
+        _PIENE.clear()
+        _PARZIALI.clear()
+    synth.clear_cache()
 
 
 def _asset_firma(project: Project, ids: set[str], base_dir: str | None) -> list:
@@ -210,13 +221,15 @@ _TRASPOSTI: dict[tuple, tuple] = {}
 
 def _trasposto(src: np.ndarray, semitoni: float) -> np.ndarray:
     k = (id(src), float(semitoni))
-    v = _TRASPOSTI.get(k)
+    with _CACHE_LOCK:
+        v = _TRASPOSTI.get(k)
     if v is not None and v[0]() is src:
         return v[1]
     y = synth._resample(src, 2 ** (semitoni / 12.0))
-    while len(_TRASPOSTI) >= 8:
-        _TRASPOSTI.pop(next(iter(_TRASPOSTI)))
-    _TRASPOSTI[k] = (weakref.ref(src), y)
+    with _CACHE_LOCK:
+        while len(_TRASPOSTI) >= 8:
+            _TRASPOSTI.pop(next(iter(_TRASPOSTI)))
+        _TRASPOSTI[k] = (weakref.ref(src), y)
     return y
 
 
@@ -263,6 +276,13 @@ def _audio_clip(project: Project, clip: Clip, sr: int, n: int, carica, a: int = 
 def render_track_dry(project: Project, track: Track, sr: int, n: int, base_dir: str | None) -> np.ndarray:
     """Il suono della traccia prima di effetti, volume e pan."""
     out = np.zeros((2, n), dtype=np.float64)
+    if track.kind != "bus" and track.clips:
+        # gia' pronto dal pre-render (stessi campioni): export e analisi non risintetizzano
+        piena = _piena(_chiave_piena(project, track, sr, base_dir))
+        if piena is not None:
+            m = min(n, piena.shape[-1])
+            out[:, :m] = piena[:, :m]
+            return out
     carica = _loader(project, base_dir, sr)
     if track.kind == "midi" and track.instrument is not None:
         inst = track.instrument
@@ -369,36 +389,127 @@ def audible(project: Project) -> set[str]:
     return out
 
 
-def render_stems(project: Project, base_dir: str | None, sr: int | None = None,
-                 n: int | None = None) -> tuple[dict[str, np.ndarray], int]:
-    """Ogni traccia udibile post-fader (bus compresi), senza il master."""
-    sr = sr or project.sample_rate
-    n = n or length_samples(project, sr)
+def _chiave_bus(project: Project, bus: Track, sr: int, n: int, base_dir: str | None, sorgenti: list) -> str:
+    """Impronta di un bus: la sua traccia piu' le impronte e i livelli delle mandate che riceve."""
+    return hashlib.sha1((track_key(project, bus, sr, n, base_dir) +
+                         json.dumps(sorgenti, sort_keys=True)).encode()).hexdigest()
+
+
+def _chiavi(project: Project, base_dir: str | None, sr: int, n: int) -> dict:
+    """Le impronte del mix: tracce udibili, bus che ricevono qualcosa, mix col master.
+    Le stesse in render, render a pezzi e pre-render: chi trova un'impronta in cache la ritaglia."""
     ok = audible(project)
-    stems: dict[str, np.ndarray] = {}
-    chiavi: dict[str, str] = {}
-    ingressi: dict[str, np.ndarray] = {}
+    tracce = {t.id: track_key(project, t, sr, n, base_dir) for t in project.tracks
+              if t.kind != "bus" and t.id in ok}
     sorgenti: dict[str, list] = {}
     for t in project.tracks:
-        if t.kind == "bus":
+        if t.id in tracce:
+            for s in t.sends:
+                sorgenti.setdefault(s.bus, []).append([tracce[t.id], round(s.level_db, 3)])
+    bus = {t.id: _chiave_bus(project, t, sr, n, base_dir, sorgenti[t.id]) for t in project.tracks
+           if t.kind == "bus" and t.id in ok and t.id in sorgenti}
+    mix = hashlib.sha1(json.dumps(["mix", list(tracce.values()), list(bus.values()), to_dict(project.master),
+                                   sr, n], sort_keys=True, default=str).encode()).hexdigest()
+    return {"ok": ok, "tracce": tracce, "bus": bus, "mix": mix}
+
+
+def _catena_in_processo(dati: dict, x: np.ndarray, sr: int, master: bool) -> np.ndarray:
+    """Nel processo del pre-render: effetti e fader dell'unica traccia di ``dati`` (come
+    ``render_track``), oppure gli effetti e il volume del master (come ``render``)."""
+    p = Project.from_obj(dati)
+    x = x.astype(np.float64)
+    if master:
+        return _master(p, x, sr).astype(np.float32)
+    t = p.tracks[0]
+    if np.any(x):
+        x = apply_chain(p, x, t.effects, t.automation, sr, hash_seed(t.id))
+    return fader(p, x, t.volume_db, t.pan, t.automation, sr).astype(np.float32)
+
+
+def _master(project: Project, x: np.ndarray, sr: int) -> np.ndarray:
+    if project.master.effects and np.any(x):
+        x = apply_chain(project, x, project.master.effects, [], sr, hash_seed("master"))
+    return x * _db(project.master.volume_db)
+
+
+def _aspetta(lavori: dict, stop) -> dict | None:
+    """Aspetta i lavori sui processi; ``stop()`` vero li cancella. -> {futuro: risultato} o None."""
+    from concurrent.futures import FIRST_COMPLETED, wait
+    attesi, fatti = set(lavori), {}
+    try:
+        while attesi:
+            if stop and stop():
+                for f in attesi:
+                    f.cancel()
+                return None
+            finiti, attesi = wait(attesi, timeout=0.1, return_when=FIRST_COMPLETED)
+            for f in finiti:
+                fatti[f] = f.result()
+    except BaseException:
+        for f in attesi:
+            f.cancel()
+        raise
+    return fatti
+
+
+def _stems_fase(project: Project, base_dir: str | None, sr: int, n: int, lavori: list, stop, pool) -> dict | None:
+    """[(traccia, impronta, ingresso del bus o None)] -> {id: traccia post-fader}; None se fermato."""
+    out: dict[str, np.ndarray] = {}
+    if pool is None:
+        for t, k, ingresso in lavori:
+            if stop and stop():
+                return None
+            out[t.id] = render_track(project, t, sr, n, base_dir, bus_input=ingresso, key=k)
+        return out
+    pd = to_dict(project)
+    futuri: dict = {}
+    for t, k, ingresso in lavori:
+        pronta = _cache_get(k)
+        if pronta is not None:
+            out[t.id] = pronta
             continue
-        k = track_key(project, t, sr, n, base_dir)
-        chiavi[t.id] = k
-        if t.id not in ok:
-            continue
-        y = render_track(project, t, sr, n, base_dir, key=k)
-        stems[t.id] = y
-        for s in t.sends:
-            ingressi.setdefault(s.bus, np.zeros((2, n), dtype=np.float32))
-            ingressi[s.bus] += y * np.float32(_db(s.level_db))
-            sorgenti.setdefault(s.bus, []).append([k, round(s.level_db, 3)])
+        x = ingresso if ingresso is not None else render_track_dry(project, t, sr, n, base_dir).astype(np.float32)
+        futuri[pool.submit(_catena_in_processo, {**pd, "tracks": [to_dict(t)]}, x, sr, False)] = (t, k)
+    fatti = _aspetta(futuri, stop)
+    if fatti is None:
+        return None
+    for f, (t, k) in futuri.items():
+        _cache_put(k, fatti[f])
+        out[t.id] = fatti[f]
+    return out
+
+
+def render_stems(project: Project, base_dir: str | None, sr: int | None = None,
+                 n: int | None = None, stop=None, pool=None) -> tuple[dict[str, np.ndarray], int]:
+    """Ogni traccia udibile post-fader (bus compresi), senza il master.
+    ``stop()`` vero: si smette (pre-render superato da una modifica) e le tracce tornano a meta'.
+    ``pool``: effetti e fader delle tracce sui processi del pre-render."""
+    sr = sr or project.sample_rate
+    n = n or length_samples(project, sr)
+    ch = _chiavi(project, base_dir, sr, n)
+    tracce = [(t, ch["tracce"][t.id], None) for t in project.tracks if t.id in ch["tracce"]]
+    stems = _stems_fase(project, base_dir, sr, n, tracce, stop, pool)
+    if stems is None:
+        return {}, n
+    ingressi: dict[str, np.ndarray] = {}
     for t in project.tracks:
-        if t.kind != "bus" or t.id not in ok or t.id not in ingressi:
-            continue
-        kb = hashlib.sha1((track_key(project, t, sr, n, base_dir) +
-                           json.dumps(sorgenti[t.id], sort_keys=True)).encode()).hexdigest()
-        stems[t.id] = render_track(project, t, sr, n, base_dir, bus_input=ingressi[t.id], key=kb)
+        if t.id in stems:
+            for s in t.sends:
+                ingressi.setdefault(s.bus, np.zeros((2, n), dtype=np.float32))
+                ingressi[s.bus] += stems[t.id] * np.float32(_db(s.level_db))
+    bus = [(t, ch["bus"][t.id], ingressi[t.id]) for t in project.tracks if t.id in ch["bus"]]
+    fatti = _stems_fase(project, base_dir, sr, n, bus, stop, pool)
+    if fatti is None:
+        return stems, n
+    stems.update(fatti)
     return stems, n
+
+
+def _mixa(project: Project, stems: dict[str, np.ndarray], n: int) -> np.ndarray:
+    x = np.zeros((2, n), dtype=np.float64)
+    for y in stems.values():
+        x += y
+    return x
 
 
 # --------------------------------------------------------------------------
@@ -443,39 +554,285 @@ def _fine_traccia(project: Project, track: Track, sr: int) -> int:
 PREPARA_BLOCCO_S = 6.0
 
 
-def prepara(project: Project, base_dir: str | None, sr: int | None = None, stop=None) -> int:
+def _metti_piena(k: str, y: np.ndarray) -> None:
+    with _CACHE_LOCK:
+        _PIENE.pop(k, None)
+        peso = sum(v.nbytes for v in _PIENE.values())
+        while _PIENE and peso + y.nbytes > _PIENE_MAX:
+            peso -= _PIENE.pop(next(iter(_PIENE))).nbytes
+        _PIENE[k] = y
+
+
+def _piena(k: str) -> np.ndarray | None:
+    with _CACHE_LOCK:
+        pronta = _PIENE.pop(k, None)
+        if pronta is not None:
+            _PIENE[k] = pronta          # in fondo: usata di recente
+        return pronta
+
+
+# --------------------------------------------------------------------------
+# pre-render su piu' processi: la sintesi in numpy tiene il GIL a lungo, in un thread solo
+# una canzone di 2'30" con 4 pad ci metteva ~90 s e intanto i pezzi del play aspettavano la CPU
+# (3 s di audio in 7-20 s, misurato). In processi a parte, a blocchi lunghi, ci mette ~10 s.
+# --------------------------------------------------------------------------
+
+PROCESSI_BLOCCO_S = 15.0     # blocchi lunghi: una nota a cavallo di due blocchi si sintetizza due volte
+_POOL = None
+_POOL_LOCK = threading.Lock()
+
+
+def _processi() -> int:
+    v = os.environ.get("MEDIT_PRERENDER_PROCESSI")
+    if v is not None:
+        return max(0, int(v))
+    # pochi: su un portatile tanti processi a pieno abbassano la frequenza di tutti i core e il
+    # thread del play, che intanto risintetizza da se', rallenta (misurato con 6 su un i7-1280P)
+    return max(0, min(4, (os.cpu_count() or 1) // 4))
+
+
+def _inizio_processo() -> None:
+    """Nei processi del pre-render: priorita' bassa (il play e la UI vengono prima) e una cache
+    di note piccola (ogni blocco si fa una volta)."""
+    synth._NOTE_MAX = 50_000_000
+    with contextlib.suppress(Exception):
+        if sys.platform == "win32":
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x00004000)   # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(5)
+
+
+def _pool():
+    global _POOL
+    n = _processi()
+    if n <= 0:
+        return None
+    with _POOL_LOCK:
+        if _POOL is None:
+            import multiprocessing as mp
+            from concurrent.futures import ProcessPoolExecutor
+            _POOL = ProcessPoolExecutor(max_workers=n, mp_context=mp.get_context("spawn"),
+                                        initializer=_inizio_processo)
+        return _POOL
+
+
+def _pool_rotto() -> None:
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is not None:
+            with contextlib.suppress(Exception):
+                _POOL.shutdown(wait=False, cancel_futures=True)
+        _POOL = None
+
+
+_W_PROGETTO: tuple[str, Project] | None = None
+
+
+def _tratto_in_processo(firma: str, dati: dict, sr: int, a: int, m: int, base_dir: str | None) -> np.ndarray:
+    """Nel processo del pre-render: il tratto [a, a+m) a secco dell'unica traccia di ``dati``."""
+    global _W_PROGETTO
+    if _W_PROGETTO is None or _W_PROGETTO[0] != firma:
+        _W_PROGETTO = (firma, Project.from_obj(dati))
+    p = _W_PROGETTO[1]
+    return _dry_tratto(p, p.tracks[0], sr, a, m, base_dir)
+
+
+class _Parziale:
+    """Una traccia a secco che i processi stanno calcolando a blocchi: i blocchi gia' pronti
+    servono subito alla riproduzione, senza aspettare la traccia intera."""
+
+    def __init__(self, n: int, passo: int):
+        self.y = np.zeros((2, n), dtype=np.float32)
+        self.passo = passo
+        self.pronti: set[int] = set()
+
+    def blocchi(self) -> list[int]:
+        return list(range(0, self.y.shape[-1], self.passo))
+
+    def copre(self, a: int, n: int) -> bool:
+        fine = min(a + n, self.y.shape[-1])
+        if fine <= a:
+            return True
+        return all(b in self.pronti for b in range((a // self.passo) * self.passo, fine, self.passo))
+
+
+# tracce a meta' (chiave -> _Parziale): restano tra un pre-render e il successivo, cosi' una
+# modifica a una traccia non butta i blocchi gia' fatti delle altre
+_PARZIALI: dict[str, _Parziale] = {}
+
+
+def _ritaglia_parziale(k: str, a: int, n: int) -> np.ndarray | None:
+    with _CACHE_LOCK:
+        p = _PARZIALI.get(k)
+        if p is None or not p.copre(a, n):
+            return None
+        out = np.zeros((2, n), dtype=np.float32)
+        m = min(n, p.y.shape[-1] - a)
+        if m > 0:
+            out[:, :m] = p.y[:, a:a + m]
+        return out
+
+
+def _prepara_in_processi(project: Project, tracce: list, base_dir: str | None, sr: int, stop, pool,
+                         cursore=None) -> tuple[int, bool]:
+    """Le tracce [(chiave, traccia, lunghezza)] a blocchi sui processi. -> (fatte, fermato).
+
+    Pochi blocchi alla volta, sempre quelli piu' vicini al cursore della riproduzione (``cursore()``
+    in campioni): il pezzo che sta per suonare e' pronto per primo."""
+    from concurrent.futures import FIRST_COMPLETED, wait
+    pd = to_dict(project)
+    passo = max(1, int(PROCESSI_BLOCCO_S * sr))
+    vive = {k for k, _, _ in tracce}
+    with _CACHE_LOCK:
+        for k in [k for k in _PARZIALI if k not in vive]:
+            del _PARZIALI[k]            # tracce cambiate o della canzone di prima
+        for k, _, n in tracce:
+            if k not in _PARZIALI or _PARZIALI[k].passo != passo or _PARZIALI[k].y.shape[-1] != n:
+                _PARZIALI[k] = _Parziale(n, passo)
+        da_fare = [(k, b) for k, _, _ in tracce for b in _PARZIALI[k].blocchi() if b not in _PARZIALI[k].pronti]
+    dati = {k: {**pd, "tracks": [to_dict(t)]} for k, t, _ in tracce}
+    lunghe = {k: n for k, _, n in tracce}
+    fatte = 0
+
+    def finita(k: str) -> bool:
+        nonlocal fatte
+        with _CACHE_LOCK:
+            p = _PARZIALI.get(k)
+            if p is None or len(p.pronti) < len(p.blocchi()):
+                return False
+            del _PARZIALI[k]
+        _metti_piena(k, p.y)
+        fatte += 1
+        return True
+
+    for k in list(lunghe):
+        finita(k)                       # gia' completa da un giro precedente
+    in_volo: dict = {}
+    quanti = max(1, _processi()) + 1
+    try:
+        while da_fare or in_volo:
+            if stop and stop():
+                for f in in_volo:
+                    f.cancel()
+                return fatte, True
+            if da_fare and len(in_volo) < quanti:
+                c = int(cursore() or 0) if cursore else 0
+                # prima i blocchi dal cursore in avanti (il piu' vicino), poi quelli prima
+                da_fare.sort(key=lambda kb: (kb[1] + passo <= c, abs(kb[1] - c) if kb[1] + passo > c else -kb[1]))
+                while da_fare and len(in_volo) < quanti:
+                    k, b = da_fare.pop(0)
+                    m = min(passo, lunghe[k] - b)
+                    in_volo[pool.submit(_tratto_in_processo, k, dati[k], sr, b, m, base_dir)] = (k, b)
+            finiti, _ = wait(set(in_volo), timeout=0.1, return_when=FIRST_COMPLETED)
+            for f in finiti:
+                k, b = in_volo.pop(f)
+                y = f.result()
+                with _CACHE_LOCK:
+                    p = _PARZIALI.get(k)
+                    if p is not None:
+                        p.y[:, b:b + y.shape[-1]] = y
+                        p.pronti.add(b)
+                finita(k)
+    except BaseException:
+        for f in in_volo:
+            f.cancel()
+        raise
+    return fatte, False
+
+
+def prepara(project: Project, base_dir: str | None, sr: int | None = None, stop=None, attesa: bool = True,
+            processi: bool = False, cursore=None) -> int:
     """Calcola (una volta per contenuto) il suono a secco intero delle tracce che non l'hanno.
     ``stop()`` vero = arriva una modifica nuova: si smette, anche a meta' traccia.
-    Restituisce quante tracce ha fatto."""
+    ``attesa=False``: le frasi di un motore di canto lento non si aspettano, vanno nella sua coda
+    e la traccia resta da fare (si rifa' quando la coda e' vuota). ``processi``: le tracce di note
+    (non la voce, che ha il suo motore e la sua coda in questo processo) vanno sui processi del
+    pre-render, se ci sono, a blocchi dal ``cursore()`` della riproduzione in avanti. Restituisce
+    quante tracce ha fatto."""
     sr = sr or project.sample_rate
     fatte = 0
     passo = max(1, int(PREPARA_BLOCCO_S * sr))
+    pool = _pool() if processi else None
+    if pool is not None:
+        fuori = []
+        for t in project.tracks:
+            if t.kind == "midi" and t.clips and t.instrument is not None and t.instrument.type != "voice":
+                k = _chiave_piena(project, t, sr, base_dir)
+                if _piena(k) is None:
+                    fuori.append((k, t, _fine_traccia(project, t, sr)))
+        if fuori:
+            try:
+                f, fermato = _prepara_in_processi(project, fuori, base_dir, sr, stop, pool, cursore)
+            except Exception:
+                _pool_rotto()            # un processo morto: il resto si fa qui, come prima
+            else:
+                fatte += f
+                if fermato:
+                    return fatte
     for t in project.tracks:
         if stop and stop():
             break
         if t.kind == "bus" or not t.clips:
             continue
         k = _chiave_piena(project, t, sr, base_dir)
-        if k in _PIENE:
-            _PIENE[k] = _PIENE.pop(k)       # in fondo: usata di recente
+        if _piena(k) is not None:
             continue
         n = _fine_traccia(project, t, sr)
         y = np.zeros((2, n), dtype=np.float32)
         fermato = False
-        for a in range(0, n, passo):
-            if stop and stop():
-                fermato = True
-                break
-            m = min(passo, n - a)
-            y[:, a:a + m] = _dry_tratto(project, t, sr, a, m, base_dir)
+        with contextlib.nullcontext() if attesa else canto.senza_attesa(solo_coda=True) as ant:
+            for a in range(0, n, passo):
+                if stop and stop():
+                    fermato = True
+                    break
+                m = min(passo, n - a)
+                y[:, a:a + m] = _dry_tratto(project, t, sr, a, m, base_dir)
         if fermato:
             break
-        peso = sum(v.nbytes for v in _PIENE.values())
-        while _PIENE and peso + y.nbytes > _PIENE_MAX:
-            peso -= _PIENE.pop(next(iter(_PIENE))).nbytes
-        _PIENE[k] = y
+        if ant is not None and ant.mancanti:
+            continue                    # la voce vera non e' ancora pronta: la traccia aspetta
+        _metti_piena(k, y)
         fatte += 1
     return fatte
+
+
+def prepara_stems(project: Project, base_dir: str | None, sr: int | None = None, stop=None,
+                  processi: bool = False) -> bool:
+    """Dopo ``prepara``: le tracce intere con effetti e fader e il mix col master (gli stessi
+    dell'export) in cache, cosi' un pezzo del play e' un ritaglio invece di rifare riverberi,
+    compressori e limiter (misurato: ~0.5 s per 3 s di audio). Solo se ogni traccia ha gia' il
+    suono a secco pronto (con una voce ancora in coda: dopo). -> True se ha finito."""
+    sr = sr or project.sample_rate
+    for t in project.tracks:
+        if t.kind != "bus" and t.clips and _piena(_chiave_piena(project, t, sr, base_dir)) is None:
+            return False
+    pool = _pool() if processi else None
+    n = length_samples(project, sr)
+    km = _chiavi(project, base_dir, sr, n)["mix"]
+    if _cache_get(km) is not None:
+        return True
+    try:
+        stems, _ = render_stems(project, base_dir, sr, n, stop=stop, pool=pool)
+        if stop and stop():
+            return False
+        x = _mixa(project, stems, n)
+        if pool is None:
+            y = _master(project, x, sr).astype(np.float32)
+        else:
+            f = pool.submit(_catena_in_processo, {**to_dict(project), "tracks": []}, x, sr, True)
+            fatti = _aspetta({f: None}, stop)
+            if fatti is None:
+                return False
+            y = fatti[f]
+    except Exception:
+        if pool is None:
+            raise
+        _pool_rotto()
+        return False
+    _cache_put(km, y)
+    return True
 
 
 def render_track_dry_window(project: Project, track: Track, sr: int, a: int, n: int,
@@ -485,15 +842,23 @@ def render_track_dry_window(project: Project, track: Track, sr: int, a: int, n: 
     hit = _cache_get(k)
     if hit is not None:
         return hit
-    piena = _PIENE.get(_chiave_piena(project, track, sr, base_dir)) if track.kind != "bus" else None
+    kp = _chiave_piena(project, track, sr, base_dir) if track.kind != "bus" else None
+    with _CACHE_LOCK:
+        piena = _PIENE.get(kp) if kp else None
     if piena is not None:
         out = np.zeros((2, n), dtype=np.float32)
         m = min(n, piena.shape[-1] - a)
         if m > 0:
             out[:, :m] = piena[:, a:a + m]
         return out
+    if kp:
+        pezzo = _ritaglia_parziale(kp, a, n)     # i blocchi che servono sono gia' pronti
+        if pezzo is not None:
+            return pezzo
+    prima = canto.mancanti()
     out = _dry_tratto(project, track, sr, a, n, base_dir)
-    _cache_put(k, out)
+    if canto.mancanti() == prima:       # con frasi cantate dalla guida al posto del motore vero: niente cache
+        _cache_put(k, out)
     return out
 
 
@@ -555,24 +920,51 @@ def render_window(project: Project, base_dir: str | None, start: int, length: in
     Serve alla riproduzione: suona da subito e un cambio si sente in pochi decimi di secondo.
     """
     sr = sr or project.sample_rate
+    tot = length_samples(project, sr)
+    ch = _chiavi(project, base_dir, sr, tot)
+    if master:
+        mix = _cache_get(ch["mix"])
+        if mix is not None:
+            # il mix intero col master e' pronto (pre-render): il pezzo e' il tratto dell'export
+            out = np.zeros((2, length), dtype=np.float32)
+            m = min(length, mix.shape[-1] - start)
+            if m > 0:
+                out[:, :m] = mix[:, start:start + m]
+            return out
     pre = min(start, int(PREROLL_S * sr))
     a, n = start - pre, pre + length
-    ok = audible(project)
     x = np.zeros((2, n), dtype=np.float64)
     ingressi: dict[str, np.ndarray] = {}
+
+    def ritaglio(stem: np.ndarray) -> np.ndarray:
+        y = np.zeros((2, n), dtype=np.float64)
+        m = min(n, stem.shape[-1] - a)
+        if m > 0:
+            y[:, :m] = stem[:, a:a + m]
+        return y
+
     for t in project.tracks:
-        if t.kind == "bus" or t.id not in ok:
+        if t.id not in ch["tracce"]:
             continue
-        y = render_track_dry_window(project, t, sr, a, n, base_dir).astype(np.float64)
-        if np.any(y):
-            y = apply_chain(project, y, t.effects, t.automation, sr, hash_seed(t.id), a)
-        y = fader(project, y, t.volume_db, t.pan, t.automation, sr, a)
+        stem = _cache_get(ch["tracce"][t.id])
+        if stem is not None:
+            # la traccia intera con effetti e fader e' pronta (pre-render): e' il tratto dell'export
+            y = ritaglio(stem)
+        else:
+            y = render_track_dry_window(project, t, sr, a, n, base_dir).astype(np.float64)
+            if np.any(y):
+                y = apply_chain(project, y, t.effects, t.automation, sr, hash_seed(t.id), a)
+            y = fader(project, y, t.volume_db, t.pan, t.automation, sr, a)
         x += y
         for s in t.sends:
             ingressi.setdefault(s.bus, np.zeros((2, n), dtype=np.float64))
             ingressi[s.bus] += y * _db(s.level_db)
     for t in project.tracks:
-        if t.kind != "bus" or t.id not in ok or t.id not in ingressi:
+        if t.id not in ch["bus"]:
+            continue
+        stem = _cache_get(ch["bus"][t.id])
+        if stem is not None:
+            x += ritaglio(stem)
             continue
         y = ingressi[t.id]
         if np.any(y):
@@ -664,14 +1056,16 @@ def render(project: Project, base_dir: str | None = None, sr: int | None = None,
     """La canzone (2, N) float32. ``start_beat``/``end_beat`` tagliano dopo il render
     completo, cosi' code di riverbero e compressori restano giusti."""
     sr = sr or project.sample_rate
-    stems, n = render_stems(project, base_dir, sr)
-    x = np.zeros((2, n), dtype=np.float64)
-    for y in stems.values():
-        x += y
-    if master:
-        if project.master.effects and np.any(x):
-            x = apply_chain(project, x, project.master.effects, [], sr, hash_seed("master"))
-        x = x * _db(project.master.volume_db)
+    n = length_samples(project, sr)
+    km = _chiavi(project, base_dir, sr, n)["mix"] if master else None
+    pronto = _cache_get(km) if km else None
+    if pronto is not None:
+        x = pronto                       # dal pre-render: stessi campioni (astype sotto copia)
+    else:
+        stems, n = render_stems(project, base_dir, sr, n)
+        x = _mixa(project, stems, n)
+        if master:
+            x = _master(project, x, sr)
     if start_beat is not None or end_beat is not None:
         a = beat_sample(project, start_beat or 0.0, sr)
         b = n if end_beat is None else beat_sample(project, end_beat, sr)

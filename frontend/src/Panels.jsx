@@ -59,6 +59,35 @@ export function useLavoro(run) {
   return [vai, testo]
 }
 
+// una voce (o un take) fuori tempo rimessa sul beat: le sillabe sulla griglia scelta. Dice quanto era
+// fuori prima e dopo; l'undo torna al take originale.
+const GRIGLIE = [[0.25, '1/16'], [0.5, '1/8'], [1 / 3, '1/8 T'], [1 / 6, '1/16 T']]
+
+function FixTiming({ id, run, busy }) {
+  const [grid, setGrid] = useState(0.25)
+  const [forza, setForza] = useState(1)
+  const [esito, setEsito] = useState('')
+  const [lav, setLav] = useState(false)
+  useEffect(() => setEsito(''), [id])
+  const vai = async () => {
+    setLav(true); setEsito('')
+    const r = await run('fix_timing', { clip: id, grid, strength: forza })
+    setLav(false)
+    const x = r?.result
+    if (x) setEsito(`${x.moved} syllables · ${x.off_grid_ms_before} → ${x.off_grid_ms_after} ms off the beat`)
+  }
+  return (
+    <span className="fix-timing" title="Put this take on the beat: every syllable moves to the grid, pitch untouched. Undo restores the take.">
+      <select value={grid} onChange={e => setGrid(Number(e.target.value))}>
+        {GRIGLIE.map(([v, n]) => <option key={n} value={v}>{n}</option>)}</select>
+      <select value={forza} onChange={e => setForza(Number(e.target.value))} title="100% = exactly on the grid, 70% = keeps some groove">
+        {[[1, '100%'], [0.85, '85%'], [0.7, '70%']].map(([v, n]) => <option key={n} value={v}>{n}</option>)}</select>
+      <button disabled={busy || lav} onClick={vai}>{lav ? 'Fixing…' : 'Fix timing'}</button>
+      {esito && <span className="hint">{esito}</span>}
+    </span>
+  )
+}
+
 export function ClipPanel({ clip, track, project, run, playheadBar, onOpen }) {
   const [live, setLive] = useLive(clip)
   const [ref, W, H] = useWidth()
@@ -104,6 +133,7 @@ export function ClipPanel({ clip, track, project, run, playheadBar, onOpen }) {
           onClick={() => lavora('Separating', 'separate_stems', { clip: id })}><Icon name="scissors" size={13} /> Separate vocals</button>}
         {audio && <button disabled={!!lavoro} title="Singing, humming or a solo → MIDI notes on a new track"
           onClick={() => lavora('Transcribing', 'audio_to_midi', { clip: id })}>Melody → MIDI</button>}
+        {audio && <FixTiming id={id} run={run} busy={!!lavoro} />}
         {!audio && <button className="primary" onClick={onOpen}><Icon name="piano" size={13} /> Edit notes</button>}
         <button className={clip.muted ? 'on' : ''} onClick={() => set({ muted: !clip.muted })}>{clip.muted ? 'Unmute' : 'Mute'}</button>
         <button disabled={!dentro} title="Split at the playhead" onClick={() => run('split_clip', { clip: id, at_bar: playheadBar })}><Icon name="scissors" size={13} /> Split</button>
@@ -177,7 +207,11 @@ export function TrackPanel({ track, project, run }) {
 
 // ---------------------------------------------------------------- suono
 
-const unitaDi = k => (/cutoff|freq/.test(k) ? 'Hz' : /_ms$/.test(k) ? 'ms' : /_db$|gain/.test(k) ? 'dB' : '')
+// nomi leggibili dei valori: timbre vuoto = la voce del voicebank, auto = il modello di voce predefinito
+const scelta = (k, o) => k === 'timbre' ? (o === '' ? 'Chiaki · female' : o === 'auto' ? 'Auto · my voice model' : o)
+  : k === 'voicebank' && o === '' ? 'default' : o
+
+const unitaDi = k =>(/cutoff|freq/.test(k) ? 'Hz' : /_ms$/.test(k) ? 'ms' : /_db$|gain/.test(k) ? 'dB' : '')
 
 export function SoundPanel({ track, catalog, run }) {
   const tipo = track.instrument_type
@@ -205,10 +239,20 @@ export function SoundPanel({ track, catalog, run }) {
         <button onClick={() => { const n = prompt('Name of your sound'); if (n) run('save_sound', { name: n, track: track.id }) }}>Save as my sound</button>
       </div>
       {scelte.length > 0 && <div className="sound-choices">{scelte.map(([k, d]) => {
-        const opts = k === 'filter' ? ['lowpass', 'highpass', 'bandpass', 'none'] : ['saw', 'square', 'triangle', 'sine', 'noise']
+        // le scelte le manda il server (per la voce: i modelli di Applio in "timbre")
+        const opts = d.choices || (k === 'filter' ? ['lowpass', 'highpass', 'bandpass', 'none'] : ['saw', 'square', 'triangle', 'sine', 'noise'])
         const v = params[k] ?? d.default
-        return <div key={k} className="seg"><span className="hint">{titleCase(k)}</span>
-          {opts.map(o => <button key={o} className={v === o ? 'on' : ''} onClick={() => si({ [k]: o })}>{o}</button>)}</div>
+        if (opts.length > 5 || k === 'timbre') {
+          const tutte = opts.includes(v) ? opts : [v, ...opts]
+          return <label key={k} className={'seg' + (k === 'timbre' ? ' voice-who' : '')} title={d.desc}>
+            <span className="hint">{k === 'timbre' ? 'Voice' : titleCase(k)}</span>
+            <select value={v} onChange={e => si({ [k]: e.target.value })}>
+              {tutte.map(o => <option key={o} value={o}>{scelta(k, o)}</option>)}</select>
+            {k === 'timbre' && opts.length <= 2 && <span className="hint">add a male voice model in Applio to sing as a man</span>}
+          </label>
+        }
+        return <div key={k} className="seg" title={d.desc}><span className="hint">{titleCase(k)}</span>
+          {opts.map(o => <button key={o} className={v === o ? 'on' : ''} onClick={() => si({ [k]: o })}>{scelta(k, o)}</button>)}</div>
       })}
         {boole.map(([k, d]) => <button key={k} className={'fx-toggle' + ((params[k] ?? d.default) ? ' on' : '')} onClick={() => si({ [k]: !(params[k] ?? d.default) })}><i />{k}</button>)}
       </div>}

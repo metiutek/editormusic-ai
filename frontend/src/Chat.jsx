@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, chatStream } from './api.js'
 import { Modal } from './Dialogs.jsx'
 import Icon from './Icons.jsx'
-import { daVista } from './util.js'
+import { aiutoComandi, daVista, filtraComandi, leggiComando } from './util.js'
 
 const LIVELLI = [
   { id: 'editor', nome: 'Only the editor',
@@ -146,6 +146,27 @@ function EditorMemoria({ onClose }) {
   )
 }
 
+// Il menu dei comandi "/": si apre scrivendo "/" e si filtra con quello che segue
+function MenuComandi({ voci, sel, onPick, caricando, errore }) {
+  const lista = useRef(null)
+  useEffect(() => { lista.current?.children[sel]?.scrollIntoView?.({ block: 'nearest' }) }, [sel])
+  return (
+    <div className="menucomandi" role="listbox">
+      {errore && <div className="vuoto warn">{errore}</div>}
+      {!voci.length && !errore && <div className="vuoto">{caricando ? 'Loading commands…' : 'No command matches'}</div>}
+      <div ref={lista}>
+        {voci.map((c, i) => (
+          <button key={c.source + c.name} role="option" aria-selected={i === sel} className={'comando' + (i === sel ? ' on' : '')}
+            onMouseDown={e => { e.preventDefault(); onPick(c, true) }}>
+            <span className="cnome">/{c.name}{c.hint ? <small> {c.hint}</small> : null}</span>
+            <span className="cdesc">{c.description}</span>
+            <span className="cfonte">{c.source}</span>
+          </button>))}
+      </div>
+    </div>
+  )
+}
+
 export default function Chat({ llm, setLlm, refsSel, docPath }) {
   const [msgs, setMsgs] = useState([])
   const [text, setText] = useState('')
@@ -156,6 +177,11 @@ export default function Chat({ llm, setLlm, refsSel, docPath }) {
   const [memoria, setMemoria] = useState(false)
   const [sopra, setSopra] = useState(false)
   const [errAll, setErrAll] = useState('')
+  const [comandi, setComandi] = useState([])
+  const [caricaCmd, setCaricaCmd] = useState(false)
+  const [errCmd, setErrCmd] = useState('')
+  const [selCmd, setSelCmd] = useState(0)
+  const [chiusoCmd, setChiusoCmd] = useState(false)
   const fileRef = useRef(null)
   const endRef = useRef(null)
   // file allegati: copiati accanto alla canzone, all'assistente arriva il percorso (e il testo dei .txt)
@@ -171,6 +197,19 @@ export default function Chat({ llm, setLlm, refsSel, docPath }) {
     } catch (e) { setErrAll(e.message) }
   }
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end' }) }, [msgs])
+  // i comandi "/" dipendono dal motore (Claude Code ha i suoi) e dal livello d'accesso (le skill)
+  // (si rilegge a ogni "/" all'inizio: un comando salvato poco fa compare subito)
+  const apriCmd = text === '/'
+  useEffect(() => {
+    let vivo = true
+    setCaricaCmd(true)
+    api('/api/chat/comandi').then(r => { if (vivo) { setComandi(r?.commands || []); setErrCmd('') } })
+      .catch(e => { if (vivo) setErrCmd(/not found/i.test(e.message) ? 'This medit server is older than the page: restart medit ui to get the commands.' : `Commands unavailable: ${e.message}`) })
+      .finally(() => { if (vivo) setCaricaCmd(false) })
+    return () => { vivo = false }
+  }, [llm?.provider, llm?.accesso, docPath, apriCmd])
+  const vociCmd = chiusoCmd ? null : filtraComandi(comandi, text)
+  useEffect(() => { setSelCmd(0) }, [text])
   // ogni documento ha la sua chat, salvata accanto al file: riaprendolo torna
   useEffect(() => {
     let vivo = true
@@ -198,10 +237,35 @@ export default function Chat({ llm, setLlm, refsSel, docPath }) {
     return m
   })
 
-  const send = async () => {
-    const q = text.trim()
+  const nota = message => push({ type: 'note', message })
+  const nuova = () => { api('/api/chat/reset', { body: {} }); setMsgs([]) }
+  // i comandi di medit li fa l'interfaccia; tutti gli altri vanno al server (comandi.py)
+  const comandoUi = q => {
+    const c = leggiComando(q)
+    const voce = c && comandi.find(x => x.name === c.nome && x.kind === 'ui')
+    if (!voce) return false
+    const rapido = body => api('/api/llm/rapido', { body }).then(r => { setLlm(r); nota(`${Object.values(body)[0] || 'default'} set.`) })
+      .catch(e => push({ type: 'error', message: e.message }))
+    if (c.nome === 'clear') nuova()
+    else if (c.nome === 'model') { if (c.args) rapido({ modello: c.args }); else setMenu(true) }
+    else if (c.nome === 'effort') { if (c.args) rapido({ sforzo: c.args === 'default' ? '' : c.args }); else setMenu(true) }
+    else if (c.nome === 'memory') setMemoria(true)
+    else if (c.nome === 'settings') setShowSettings(true)
+    else if (c.nome === 'help') nota(aiutoComandi(comandi))
+    return true
+  }
+  const scegliCmd = (c, esegui) => {
+    // con argomenti da scrivere il comando si completa; senza, Invio lo lancia
+    if (esegui && !c.hint) { send(`/${c.name}`); return }
+    setText(`/${c.name} `)
+  }
+
+  const send = async testo => {
+    const q = (typeof testo === 'string' ? testo : text).trim()
     if ((!q && !refs.length) || busy) return
     setText('')
+    setChiusoCmd(false)
+    if (comandoUi(q)) return
     const domanda = q || 'Look at the attached files.'
     setMsgs(m => [...m, { role: 'user', text: domanda, refs }])
     setBusy(true)
@@ -223,7 +287,7 @@ export default function Chat({ llm, setLlm, refsSel, docPath }) {
         </button>
         <span className="grow" />
         <button className="icon-btn" title="Memory: what the assistant remembers across all your documents" onClick={() => setMemoria(true)}><Icon name="memory" size={15} /></button>
-        <button className="icon-btn" title="New conversation" onClick={() => { api('/api/chat/reset', { body: {} }); setMsgs([]) }}><Icon name="plus" size={15} /></button>
+        <button className="icon-btn" title="New conversation" onClick={nuova}><Icon name="plus" size={15} /></button>
         <button className="icon-btn" title="Settings" onClick={() => setShowSettings(!showSettings)}><Icon name="gear" size={15} /></button>
       </div>
       {menu && llm?.ok && <MenuModello llm={llm} onChanged={setLlm} onSettings={() => { setMenu(false); setShowSettings(true) }} />}
@@ -254,12 +318,24 @@ export default function Chat({ llm, setLlm, refsSel, docPath }) {
         <input ref={fileRef} type="file" multiple hidden
           accept=".wav,.mp3,.flac,.ogg,.aif,.aiff,.m4a,.aac,.opus,.mp4,.mov,.mkv,.webm,.mid,.midi,.txt,.md,.lrc,.srt,.json,.csv,.png,.jpg,.jpeg,.webp,.gif,.pdf"
           onChange={e => { allega(e.target.files); e.target.value = '' }} />
-        <textarea rows={3} value={text} placeholder="What should the song do? (drop files here to attach them)" onChange={e => setText(e.target.value)}
+        {vociCmd && <MenuComandi voci={vociCmd} sel={Math.min(selCmd, Math.max(0, vociCmd.length - 1))} onPick={scegliCmd} caricando={caricaCmd} errore={errCmd} />}
+        <textarea rows={3} value={text} placeholder="What should the song do? Type / for commands (drop files here to attach them)"
+          onChange={e => { setText(e.target.value); if (!e.target.value.startsWith('/')) setChiusoCmd(false) }}
           onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); allega(e.clipboardData.files) } }}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
+          onKeyDown={e => {
+            if (vociCmd?.length) {
+              const n = vociCmd.length
+              if (e.key === 'ArrowDown') { e.preventDefault(); setSelCmd(i => (i + 1) % n); return }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setSelCmd(i => (i - 1 + n) % n); return }
+              if (e.key === 'Tab') { e.preventDefault(); scegliCmd(vociCmd[Math.min(selCmd, n - 1)], false); return }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); scegliCmd(vociCmd[Math.min(selCmd, n - 1)], true); return }
+            }
+            if (vociCmd && e.key === 'Escape') { e.preventDefault(); setChiusoCmd(true); return }
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+          }} />
         {busy
           ? <button className="icon-btn big" title="Stop" onClick={() => api('/api/chat/stop', { body: {} })}><Icon name="stop" /></button>
-          : <button className="icon-btn big primary" title="Send" onClick={send}><Icon name="send" /></button>}
+          : <button className="icon-btn big primary" title="Send" onClick={() => send()}><Icon name="send" /></button>}
       </div>
     </div>
   )

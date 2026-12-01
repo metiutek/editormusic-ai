@@ -17,6 +17,7 @@ Gli strumenti (MCP, UI) parlano in battute 1-based per l'arrangiamento
 
 from __future__ import annotations
 
+import functools
 import types
 import uuid
 from dataclasses import dataclass, field, fields, is_dataclass
@@ -76,21 +77,36 @@ def from_dict(cls: type, data: Any) -> Any:
         return data
     if data is None:
         return cls()
-    hints = get_type_hints(cls)
     kwargs = {}
-    for f in fields(cls):
-        if f.name not in data:
+    for nome, figlio, lista in _piano(cls):
+        if nome not in data:
             continue
-        val = data[f.name]
+        val = data[nome]
+        if val is not None and figlio is not None:
+            val = [from_dict(figlio, v) for v in val] if lista else from_dict(figlio, val)
+        kwargs[nome] = val
+    return cls(**kwargs)
+
+
+@functools.cache
+def _piano(cls: type) -> tuple[tuple[str, type | None, bool], ...]:
+    """Per ogni campo: (nome, dataclass dentro o None, e' una lista). ``get_type_hints`` compila le
+    annotazioni a ogni chiamata: rifarlo per ogni clip a ogni copia della canzone costava ~0.1 s
+    a pezzo del play (misurato)."""
+    hints = get_type_hints(cls)
+    out = []
+    for f in fields(cls):
         ftype = _unwrap_optional(hints[f.name])
-        if val is not None and is_dataclass(ftype):
-            val = from_dict(ftype, val)
-        elif get_origin(ftype) is list and val is not None:
+        if is_dataclass(ftype):
+            out.append((f.name, ftype, False))
+            continue
+        if get_origin(ftype) is list:
             (inner,) = get_args(ftype) or (Any,)
             if is_dataclass(inner):
-                val = [from_dict(inner, v) for v in val]
-        kwargs[f.name] = val
-    return cls(**kwargs)
+                out.append((f.name, inner, True))
+                continue
+        out.append((f.name, None, False))
+    return tuple(out)
 
 
 # --------------------------------------------------------------------------

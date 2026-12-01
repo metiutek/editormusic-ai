@@ -28,8 +28,8 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, ace, ai, audio_io, cloud, comfy, conversazioni, diffsinger, voce, domande, estensioni, llm, memoria, presets, render, synth, theory
-from . import progetti, raccolte
+from . import __version__, ace, ai, audio_io, cloud, comandi, comfy, conversazioni, diffsinger, voce, domande, estensioni, llm, memoria, presets, render, synth, theory
+from . import canto, progetti, raccolte
 from . import chat as chat_mod
 from . import effects as fx
 from .model import AUDIO_EXTS, MEDIA_EXTS, MIDI_EXTS, Project
@@ -55,6 +55,7 @@ OPS = {
     "add_clip", "add_audio", "import_audio", "set_clip", "split_clip", "duplicate_clip", "remove_clip",
     "copy_bars", "insert_bars", "delete_bars", "remove_asset",
     "add_notes", "set_notes", "remove_notes", "edit_notes", "transpose", "quantize", "humanize", "fit_to_scale",
+    "fix_timing",
     "add_chords", "add_bassline", "add_arpeggio", "add_melody", "add_drums", "sing",
     "add_section", "set_section", "remove_section", "structure",
     "add_effect", "update_effect", "remove_effect", "move_effect", "apply_chain", "save_chain", "set_master",
@@ -78,8 +79,12 @@ class Session:
         self.listeners: set[asyncio.Queue] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
         self.lock = threading.RLock()
-        # un render alla volta: due play ravvicinati non fanno due mix in parallelo
+        # i render lunghi (analisi, export, mix intero) uno alla volta
         self.render_lock = threading.Lock()
+        # i pezzi della riproduzione hanno un lucchetto loro: un'analisi di 20 s non li ferma
+        # (prima col render_lock il play andava avanti muto). Le cache di render sono sicure tra thread.
+        self.play_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
         self.chat: dict = {}
         self.vista: list[dict] = []
         self.fermo = threading.Event()
@@ -90,6 +95,7 @@ class Session:
         self._cache: dict[tuple, bytes] = {}
         self._gen = 0                    # generazione del pre-render: una modifica nuova ferma il vecchio
         self.sr_play: int | None = None  # frequenza chiesta dalla riproduzione
+        self.cursore = 0                 # campione dell'ultimo pezzo chiesto: il pre-render parte da li'
 
     def prerender(self) -> None:
         """Dopo una modifica: in background il suono a secco intero delle tracce cambiate, cosi'
@@ -106,9 +112,22 @@ class Session:
             # e' solo un anticipo: se non riesce, la riproduzione rende da se'
             with contextlib.suppress(Exception):
                 snap, base = self.snapshot()
-                render.prepara(snap, base, self.sr_play or snap.sample_rate, stop=lambda: gen != self._gen)
+                sr = self.sr_play or snap.sample_rate
+                fermo = lambda: gen != self._gen  # noqa: E731
+                # a secco sui processi del pre-render, poi le tracce con effetti: un pezzo del play
+                # diventa un ritaglio (prima 4 riverberi rifatti a ogni pezzo)
+                render.prepara(snap, base, sr, stop=fermo, attesa=False, processi=True,
+                               cursore=lambda: self.cursore)
+                render.prepara_stems(snap, base, sr, stop=fermo, processi=True)
 
         threading.Thread(target=lavoro, daemon=True, name="medit-prerender").start()
+
+    def voce_pronta(self, t0: float, t1: float, coda_vuota: bool) -> None:
+        """Il motore di canto ha finito una frase in background: il player rifa' i pezzi che la
+        contengono (suonavano con la guida); a coda vuota si preparano le tracce intere."""
+        self.publish({"type": "voice", "t0": t0, "t1": t1, "pending": canto.stato_coda()["pending"]})
+        if coda_vuota:
+            self.prerender()
 
     def need(self) -> Store:
         if self.store is None:
@@ -154,17 +173,24 @@ class Session:
             return Project.from_obj(st.project.to_dict()), st.base_dir
 
     def cached(self, key: tuple, make) -> bytes:
-        if key in self._cache:
-            return self._cache[key]
-        data = make()
-        # l'audio pesa: poche voci
-        while len(self._cache) > 6:
-            self._cache.pop(next(iter(self._cache)))
-        self._cache[key] = data
+        data = self.in_cache(key)
+        if data is not None:
+            return data
+        data = make()                    # fuori dal lucchetto: un render non blocca gli altri
+        with self._cache_lock:
+            # l'audio pesa: poche voci
+            while len(self._cache) > 6:
+                self._cache.pop(next(iter(self._cache)))
+            self._cache[key] = data
         return data
+
+    def in_cache(self, key: tuple) -> bytes | None:
+        with self._cache_lock:
+            return self._cache.get(key)
 
 
 S = Session()
+canto.AVVISI.append(S.voce_pronta)
 
 
 def attach(store: Store) -> None:
@@ -175,6 +201,8 @@ def attach(store: Store) -> None:
     S.store = store
     store.on_change = lambda: S.publish({"type": "project"})
     if nuovo:
+        canto.svuota_coda()          # le frasi della canzone di prima non servono piu'
+        S.prerender()                # tracce pronte (e voce in coda) prima del primo play
         carica_chat()
         with contextlib.suppress(OSError):
             progetti.ricorda_recente(store.path)
@@ -280,6 +308,27 @@ def _cartella_musica() -> str:
     return str(raccolte.cartella_musica())
 
 
+def _scelte(tipo: str, param: str) -> list[str] | None:
+    """I valori possibili dei parametri a testo, per i menu della UI (``timbre``: i modelli di Applio)."""
+    if param in ("osc1", "osc2"):
+        return list(synth.WAVES)
+    if param == "filter":
+        return list(synth.FILTERS)
+    if tipo != "voice":
+        return None
+    if param == "timbre":
+        return ["", "auto", *(m["name"] for m in voce.modelli())]
+    if param == "engine":
+        return ["auto", *canto.MOTORI]
+    if param == "voicebank":
+        return ["", *diffsinger.voicebank()]
+    if param == "language":
+        return ["it", "en"]
+    if param == "style":
+        return ["sing", "rap"]
+    return None
+
+
 @app.get("/api/state")
 def state() -> dict:
     return {
@@ -289,7 +338,9 @@ def state() -> dict:
         "effects": fx.describe(),
         "sounds": presets.describe_sounds(),
         "chains": presets.describe_chains(),
-        "instruments": {k: {p: {"default": v, "desc": synth.PARAM_DOCS[k].get(p, "")} for p, v in d.items()}
+        "instruments": {k: {p: {"default": v, "desc": synth.PARAM_DOCS[k].get(p, ""),
+                                **({"choices": c} if (c := _scelte(k, p)) is not None else {})}
+                            for p, v in d.items()}
                         for k, d in synth.DEFAULTS.items()},
         "theory": {"modes": list(theory.SCALES), "chord_styles": theory.CHORD_STYLES,
                    "bass_styles": theory.BASS_STYLES, "arp_patterns": list(theory.ARP_PATTERNS),
@@ -574,18 +625,30 @@ def chunk(start: float, dur: float = 3.0, sr: int = 0) -> Response:
         S.sr_play = sr
     a = max(0, int(round(float(start) * sr)))
     n = max(1, min(int(round(float(dur) * sr)), sr * 20))
+    S.cursore = a
     key = ("chunk", rev, sr, a, n)
+    guida = 0
 
     def fai() -> bytes:
-        with S.render_lock:
-            return audio_io.wav_bytes(render.render_window(snap, base, a, n, sr=sr), sr)
+        nonlocal guida
+        # la voce di un motore lento non si aspetta: le frasi non pronte cantano con la guida,
+        # quella vera arriva in background (evento "voice") e il player rifa' il pezzo
+        with S.play_lock, canto.senza_attesa(cursore=a / sr) as ant:
+            y = render.render_window(snap, base, a, n, sr=sr)
+        guida = ant.mancanti
+        return audio_io.wav_bytes(y, sr)
 
     try:
-        data = S.cached(key, fai)
+        data = S.in_cache(key)
+        if data is None:
+            data = fai()
+        if not guida:
+            S.cached(key, lambda: data)      # un pezzo con la guida al posto della voce non resta
     except (FileNotFoundError, KeyError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
     return Response(data, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Rev": rev,
-                                                           "Access-Control-Expose-Headers": "X-Rev"})
+                                                           "X-Voice-Pending": str(guida),
+                                                           "Access-Control-Expose-Headers": "X-Rev, X-Voice-Pending"})
 
 
 @app.get("/api/note")
@@ -1171,6 +1234,15 @@ def chat(body: ChatBody) -> StreamingResponse:
             salva_chat()
 
     return StreamingResponse(flusso(), media_type="application/x-ndjson")
+
+
+@app.get("/api/chat/comandi")
+def chat_comandi() -> dict:
+    """I comandi "/" della chat per il motore attivo: medit, Claude Code, file degli altri agenti.
+
+    La prima volta con Claude Code chiede l'elenco a Claude Code stesso (qualche secondo)."""
+    st = S.store
+    return comandi.elenco(st.path if st else None, st.base_dir if st else None)
 
 
 @app.post("/api/chat/stop")

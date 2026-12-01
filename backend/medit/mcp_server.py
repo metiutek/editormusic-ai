@@ -634,6 +634,17 @@ def quantize(clip: str, grid: float = 0.25, strength: float = 1.0, swing: float 
 
 
 @_strumento()
+def fix_timing(clip: str, grid: float = 0.25, strength: float = 1.0, max_shift: float | None = None,
+               project: str | None = None) -> dict:
+    """Put an out-of-time AUDIO take on the beat (a rap verse, a vocal, a guitar): every syllable onset
+    moves to the nearest grid point in beats (0.25 = 16ths, 0.5 = 8ths, 0.333 = triplets) and the audio in
+    between is stretched without changing pitch. strength 0-1 (0.7 keeps some groove); max_shift in beats
+    (default half the grid): onsets further away stay. Same clip, new file: undo restores the take. The
+    result says how far off the grid the onsets were before and after (median ms). For MIDI use quantize."""
+    return _store(project).fix_timing(clip, grid, strength, max_shift)
+
+
+@_strumento()
 def humanize(clip: str, timing: float = 0.015, velocity: float = 8, seed: int = 0, project: str | None = None) -> dict:
     """Small random timing (beats) and velocity changes so a part sounds played, not programmed."""
     return _store(project).humanize(clip, timing, velocity, seed)

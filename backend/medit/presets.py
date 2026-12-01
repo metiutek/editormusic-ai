@@ -136,17 +136,23 @@ SOUNDS: dict[str, dict] = {
                             "crush": 0.35, "gain_db": -1.0}},
     # ---- voci che cantano (strumento "voice": le sillabe stanno sulle note, vedi sing)
     "male voice": {"type": "voice", "category": "voice", "desc": "male pop voice, baritone-tenor (C3-G4)",
-                   "params": {"low": 48, "high": 67, "gender": 0.0, "brightness": 0.5, "breath": 0.15,
+                   "params": {"low": 48, "high": 67, "gender": 0.0, "brightness": 0.5, "breath": 0.15, "timbre": "auto",
                               "vibrato": 24.0}},
     "female voice": {"type": "voice", "category": "voice", "desc": "female pop voice, alto-mezzo (G3-D5)",
-                     "params": {"low": 55, "high": 74, "gender": 1.0, "brightness": 0.6, "breath": 0.2,
+                     "params": {"low": 55, "high": 74, "gender": 0.0, "brightness": 0.6, "breath": 0.2,
                                 "vibrato": 26.0}},
     "soft male voice": {"type": "voice", "category": "voice", "desc": "intimate, breathy male voice",
-                        "params": {"low": 48, "high": 64, "gender": -0.2, "brightness": 0.3, "breath": 0.35,
+                        "params": {"low": 48, "high": 64, "gender": -0.2, "brightness": 0.3, "breath": 0.35, "timbre": "auto",
                                    "vibrato": 14.0, "consonants": 0.9}},
     "soft female voice": {"type": "voice", "category": "voice", "desc": "intimate, breathy female voice",
-                          "params": {"low": 55, "high": 72, "gender": 1.0, "brightness": 0.4, "breath": 0.4,
+                          "params": {"low": 55, "high": 72, "gender": 0.0, "brightness": 0.4, "breath": 0.4,
                                      "vibrato": 16.0, "consonants": 0.9}},
+    "rap voice": {"type": "voice", "category": "voice", "desc": "male rap voice: spoken flow on the beat, your voice model",
+                  "params": {"low": 47, "high": 60, "gender": 0.0, "breath": 0.1, "timbre": "auto", "style": "rap",
+                             "vibrato": 0.0, "consonants": 1.1, "breaths": 0.7}},
+    "female rap voice": {"type": "voice", "category": "voice", "desc": "female rap voice: spoken flow on the beat",
+                         "params": {"low": 55, "high": 67, "gender": 0.0, "breath": 0.1, "style": "rap",
+                                    "vibrato": 0.0, "consonants": 1.1, "breaths": 0.7}},
 }
 
 

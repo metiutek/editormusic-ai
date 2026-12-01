@@ -143,6 +143,21 @@ def test_il_primo_pezzo_non_rilancia_il_prerender(client, monkeypatch):
     assert chiamate == [1]
 
 
+def test_il_play_non_aspetta_i_render_lunghi(client):
+    # prima /api/chunk prendeva il render_lock di analisi, export e /api/audio: un'analisi di
+    # 22 s dava 13 s di silenzio col cursore che andava avanti (misurato)
+    import threading
+
+    client.post("/api/op/add_drums", json={"genre": "pop", "bars": 1})
+    risposta = {}
+    with api.S.render_lock:          # come un'analisi in corso
+        t = threading.Thread(target=lambda: risposta.update(r=client.get("/api/chunk?start=0&dur=0.5")))
+        t.start()
+        t.join(30)
+        assert not t.is_alive(), "il pezzo aspetta il render lungo"
+    assert risposta["r"].status_code == 200
+
+
 def test_progetti_e_raccolte_dalla_ui(client, tmp_path):
     # la schermata dei progetti: raccolta nuova, canzone dentro, rinomina della canzone aperta,
     # cestino e ripristino. La canzone aperta segue i suoi file.
@@ -181,3 +196,42 @@ def test_sfoglia_nasconde_i_file_compagni(client, tmp_path):
     (tmp_path / "a.versions").mkdir()
     nomi = [e["name"] for e in client.get("/api/browse", params={"path": str(tmp_path)}).json()["entries"]]
     assert "a.json" in nomi and "a.chat.json" not in nomi and "a.versions" not in nomi
+
+
+def test_il_pezzo_non_aspetta_la_voce_lenta(client, monkeypatch):
+    # un motore di canto lento: il pezzo arriva subito con la guida (e non resta in cache), poi
+    # l'evento "voice" dice al player di rifarlo e il pezzo nuovo ha la voce vera
+    import numpy as np
+
+    from medit import canto
+
+    monkeypatch.setitem(canto.MOTORI, "lento",
+                        lambda pt, par, sr, seme=0: np.full(int(len(pt["f0"]) * canto.FRAME * sr), 0.25))
+    monkeypatch.setattr(canto, "ASINCRONI", {"lento"})
+    canto._CACHE.clear()
+    api.S._cache.clear()
+    eventi = []
+    monkeypatch.setattr(api.S, "publish", lambda ev: eventi.append(ev))
+    assert client.post("/api/op/sing", json={"text": "1 | can-to | A3:1 C4:2"}).status_code == 200
+    t = next(t for t in api.S.store.project.tracks if t.instrument and t.instrument.type == "voice")
+    t.instrument.params["engine"] = "lento"
+    r = client.get("/api/chunk?start=0&dur=2")
+    assert r.status_code == 200 and int(r.headers["X-Voice-Pending"]) > 0
+    assert not any(k[0] == "chunk" for k in api.S._cache)
+    assert canto.attendi_coda(10)
+    assert any(ev["type"] == "voice" and ev["t0"] == 0.0 for ev in eventi)
+    r = client.get("/api/chunk?start=0&dur=2")
+    assert r.headers["X-Voice-Pending"] == "0" and any(k[0] == "chunk" for k in api.S._cache)
+    canto._CACHE.clear()
+
+
+def test_la_voce_si_sceglie_dai_modelli_di_applio(client, monkeypatch):
+    # nel pannello del suono "Voice" elenca la voce del voicebank, auto e i modelli RVC dell'utente;
+    # i parametri a testo della voce non mostrano piu' le forme d'onda del synth
+    from medit import voce
+    monkeypatch.setattr(voce, "modelli", lambda: [{"name": "paolo", "pth": "p.pth", "index": ""}])
+    v = client.get("/api/state").json()["instruments"]["voice"]
+    assert v["timbre"]["choices"] == ["", "auto", "paolo"]
+    assert v["engine"]["choices"][0] == "auto" and "guide" in v["engine"]["choices"]
+    assert "saw" not in v["language"]["choices"]
+    assert client.get("/api/state").json()["instruments"]["synth"]["osc1"]["choices"][0] == "saw"

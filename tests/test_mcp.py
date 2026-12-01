@@ -104,3 +104,34 @@ def test_raccolte_da_mcp(tmp_path):
     ms.forget("plate", scope="collection")
     assert "plate bus" not in ms.memory(scope="collection")["testo"]
     assert c["name"] == "Night EP"
+
+
+def test_la_chat_ha_le_basi_per_fare_musica():
+    from medit import chat
+    assert ms.ISTRUZIONI in chat.SYSTEM
+
+
+def test_lo_stato_in_chat_va_per_differenze(song):
+    from medit import chat
+    sc: dict = {"messaggi": []}
+    intero = chat.stato_per_chat(song, sc)
+    assert intero.startswith("Stato della canzone:\n")
+    sc["messaggi"].append({"role": "user", "content": [{"type": "text", "text": "ciao\n\n" + intero}]})
+    assert chat.stato_per_chat(song, sc) == ""            # niente di nuovo: niente stato
+    ms.add_chords("I V vi IV", bars=4)
+    d = chat.stato_per_chat(song, sc)
+    dati = json.loads(d.split("\n", 1)[1])
+    assert [t["name"] for t in dati["tracks_changed"]] and "sections" not in dati and len(d) < len(intero) + 400
+    tid = dati["tracks_changed"][0]["id"]
+    ms.remove_track(tid)
+    assert json.loads(chat.stato_per_chat(song, sc).split("\n", 1)[1])["tracks_removed"] == [tid]
+    # la cronologia salvata ha perso il messaggio con lo stato intero: si rimanda intero
+    sc["messaggi"] = sc["messaggi"][1:]
+    assert chat.stato_per_chat(song, sc).startswith("Stato della canzone:\n")
+
+
+def test_le_clip_nel_riepilogo_stanno_in_una_riga(song):
+    ms.add_chords("I V vi IV", bars=4)
+    t = song.summary("normal")["tracks"][0]
+    c = song.project.tracks[0].clips[0]
+    assert t["clips"] == [f'{c.id} "{c.name}" bar 1 +4 bars, {len(c.notes)} notes ' + song.clip_view(c)["range"]]

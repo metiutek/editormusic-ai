@@ -6,6 +6,8 @@ export const CHUNK = 3.0      // secondi per pezzo (la griglia: i pezzi comincia
 const LOOKAHEAD = 8.0         // quanto audio tenere pronto davanti al cursore
 const MAX_PASSI = 4           // server lento: pezzi fino a 4 x CHUNK, il pre-roll pesa meno
 const PREROLL = 3.0           // render.PREROLL_S: il server rende anche questo, prima di ogni pezzo
+const TIMEOUT_MIN = 15.0      // un pezzo che non arriva entro questo (o 4 volte la stima) si abbandona
+const ERRORI_MAX = 3          // errori passeggeri di fila prima di fermare il play
 
 export class Player {
   constructor() {
@@ -30,7 +32,8 @@ export class Player {
     this.gen = 0              // cresce a ogni ripartenza o modifica: i pezzi vecchi si riconoscono
     this.pump = 0
     this.inflight = false
-    this.lentezza = 0.08      // secondi di calcolo del server per secondo renderizzato (media mobile)
+    this.errori = 0           // errori passeggeri di fila (timeout, rete, 5xx): si riprova saltando avanti
+    this.lentezza = 0.08     // secondi di calcolo del server per secondo renderizzato (media mobile)
     this.passi = 1            // lunghezza dei pezzi, in CHUNK: cresce se il server non sta al passo
     this.salti = 0            // quante volte si e' rimasti indietro e si e' saltato avanti
     this.saltato = false      // il prossimo pezzo segue un salto: entra con una dissolvenza
@@ -38,6 +41,7 @@ export class Player {
     this.songEnd = Infinity
     this.cursor = 0           // prossimo istante della canzone da chiedere
     this.cursorCtx = 0        // e quando deve suonare, nel tempo del contesto audio
+    this.richiesto = 0        // fin dove arriva il pezzo chiesto al server (anche se non e' ancora arrivato)
   }
 
   setSongEnd(sec) { this.songEnd = sec }
@@ -167,10 +171,39 @@ export class Player {
   // canzone non ricarica niente: i pezzi futuri si rifanno e si sostituiscono con una
   // dissolvenza di 15 ms, cosi' un effetto cambiato si sente dopo pochi decimi di secondo.
 
+  // Con un timeout: una richiesta bloccata (il server fermo dietro un lavoro lungo) teneva
+  // `inflight` per sempre, e il cursore andava avanti muto. Il timeout vale anche se fetch
+  // ignora il segnale di abort.
   async _pezzo(start, dur) {
-    const res = await fetch(`/api/chunk?start=${start.toFixed(4)}&dur=${dur.toFixed(4)}&rev=${this.rev || ''}`)
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`)
-    return this._ctx().decodeAudioData(await res.arrayBuffer())
+    const limite = Math.max(TIMEOUT_MIN, 4 * this._stima(dur, start))
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+    let timer = 0
+    const scaduto = new Promise((_, rej) => {
+      timer = setTimeout(() => {
+        ctrl?.abort()
+        rej(Object.assign(new Error(`Playback: the server did not answer in ${Math.round(limite)} s`), { passeggero: true }))
+      }, limite * 1000)
+    })
+    scaduto.catch(() => {})                      // se scade dopo la fine non e' un errore di nessuno
+    try {
+      const url = `/api/chunk?start=${start.toFixed(4)}&dur=${dur.toFixed(4)}&rev=${this.rev || ''}`
+      let res
+      try {
+        res = await Promise.race([fetch(url, ctrl ? { signal: ctrl.signal } : undefined), scaduto])
+      } catch (e) {
+        if (e?.passeggero) throw e
+        throw Object.assign(new Error(`Playback: ${e?.message || 'network error'}`), { passeggero: true })
+      }
+      if (!res.ok) {
+        const detail = (await res.json().catch(() => ({}))).detail
+        // 4xx: la canzone ha un problema (file mancante...), riprovare non serve
+        throw Object.assign(new Error(detail || `HTTP ${res.status}`), { passeggero: res.status >= 500 })
+      }
+      const dati = await Promise.race([res.arrayBuffer(), scaduto])
+      return await this._ctx().decodeAudioData(dati)
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   // quanto ci mettera' il server a dare `dur` secondi da `start` (rende anche il pre-roll)
@@ -243,6 +276,7 @@ export class Player {
       this.saltato = false
       this.inflight = gen
       const t0 = performance.now()
+      this.richiesto = b
       try {
         const buf = await this._pezzo(a, b - a)
         this._misura((performance.now() - t0) / 1000, a, b - a)
@@ -251,7 +285,13 @@ export class Player {
         this._metti(buf, a, c, sfuma)
         this.cursor = b
         this.cursorCtx = c + (b - a)
+        this.errori = 0
       } catch (e) {
+        // una richiesta superata (modifica, seek, stop nel frattempo) non ferma niente
+        if (gen !== this.gen || !this.playing) return
+        // timeout, rete, 5xx: si riprova; il giro dopo salta avanti se si e' rimasti indietro
+        if (e?.passeggero && ++this.errori < ERRORI_MAX) { this.saltato = true; return }
+        this.errori = 0
         this.onError?.(e)
         this.stop()
       } finally {
@@ -335,8 +375,17 @@ export class Player {
     const b = Math.min(b0, a + 1.5)
     this.loading = true
     this.onState()
+    this.errori = 0
     let buf
-    try { buf = await this._pezzo(a, b - a) } finally { this.loading = false; this.onState() }
+    try {
+      buf = await this._pezzo(a, b - a)
+    } catch (e) {
+      if (gen !== this.gen) return                // un play o uno stop piu' nuovo: l'errore non conta
+      throw e
+    } finally {
+      this.loading = false
+      this.onState()
+    }
     if (gen !== this.gen) return
     const t0 = ctx.currentTime + 0.03
     this.startedAt = t0
@@ -349,6 +398,22 @@ export class Player {
     this._changed()
     this._metroRestart()
     this._pompa()
+    this._controllaUscita(gen)
+  }
+
+  // l'uscita audio che non parte (cuffie Bluetooth spente o rimaste in "vivavoce" dopo il microfono):
+  // Chrome sospende il contesto e l'orologio resta fermo, i pezzi arrivano ma niente suona. Prima il
+  // play restava li' muto senza dire niente: ora si ferma e lo dice.
+  _controllaUscita(gen) {
+    const t = this.ctx.currentTime
+    setTimeout(() => {
+      if (gen !== this.gen || !this.playing || this.ctx.currentTime > t + 0.05) return
+      this.stop()
+      try { this.ctx.close() } catch { /* */ }
+      this.ctx = null                            // al prossimo play un contesto nuovo, sull'uscita di adesso
+      this.onError?.(new Error('No sound: the audio output is not starting. Turn on or reconnect your headphones, '
+        + 'or pick another output in Windows (sound settings), then press play again.'))
+    }, 700)
   }
 
   stop(reset = false) {
@@ -379,6 +444,18 @@ export class Player {
     this.cursorCtx = at
     this.dopoCambio = true
     this.inflight = false
+  }
+
+  // il motore di canto ha finito in background una frase che suonava con la guida: se cade
+  // nell'audio gia' in coda (o in arrivo) si rifanno i pezzi da qui, come dopo una modifica.
+  // La frase suona da poco prima della prima nota a poco dopo l'ultima: margine di 1 s.
+  voiceReady(t0, t1) {
+    if (!this.playing || !this.pump) return false
+    const ora = this.position()
+    const fine = Math.max(this.cursor, this.richiesto || 0)
+    if (t1 + 1 < ora || t0 - 1 > fine) return false
+    this.changed(this.rev)
+    return true
   }
 
   setLoop(loop) {

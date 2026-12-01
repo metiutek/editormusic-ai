@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from medit import analyze, canto, render, theory
+from medit import analyze, canto, presets, render, theory
 from medit.model import to_dict
 from medit.store import EditError
 
@@ -203,8 +203,9 @@ class _WorkerFinto:
     inventario = frozenset({"SP", "AP", "it/a", "it/e", "it/i", "it/o", "it/u", "it/k", "it/n", "it/t", "it/ch", "it/l",
                   "it/r", "it/s", "it/m", "it/y", "it/gn", "it/gl", "it/sh", "it/j", "it/d", "it/p"})
 
-    def __init__(self):
+    def __init__(self, naturale=False):
         self.job = None
+        self.info = {"natural": naturale}    # il voicebank ha i modelli di durata e intonazione
 
     def canta(self, job):
         import soundfile as sf
@@ -239,6 +240,80 @@ def test_motore_diffsinger_riceve_la_partitura(monkeypatch):
     assert abs(len(y) - len(pt["f0"]) * canto.FRAME * 22050) < 600   # gia' alla frequenza della canzone
 
 
+def test_diffsinger_canta_con_durate_e_intonazione_del_voicebank(monkeypatch):
+    # con dsdur/dspitch nel voicebank: medit manda le parole (alla DiffSinger: ognuna parte dalla
+    # vocale sulla nota, le consonanti prima stanno nella parola precedente) e le note con le pause
+    from medit import diffsinger, synth
+    w = _WorkerFinto(naturale=True)
+    monkeypatch.setattr(diffsinger, "worker", lambda nome=None: w)
+    ev = [canto.Evento(1.0, 1.5, 64, 96, "can"), canto.Evento(1.5, 2.5, 67, 100, "to"),
+          canto.Evento(3.0, 3.5, 62, 96, "la")]
+    par = synth.merged("voice", {"engine": "diffsinger"})
+    pt = canto.partitura(ev, par, "it")
+    diffsinger.motore(pt, par, 22050)
+    j = w.job
+    sim = [p for p, _ in j["phonemes"]]
+    assert sum(j["words"]) == len(sim)
+    # parole: le pause sono parole a se' e si prendono le consonanti che seguono (come in Opencpop:
+    # "AP n | i y | ao x"); una parola per nota o pausa
+    gruppi, i = [], 0
+    for n in j["words"]:
+        gruppi.append(sim[i:i + n])
+        i += n
+    assert gruppi == [["SP", "it/k"], ["it/a", "it/n", "it/t"], ["it/o"], ["SP", "it/l"], ["it/a"], ["SP"]]
+    assert len(j["words"]) == len(j["notes"])
+    tot = sum(d for _, d in j["phonemes"])
+    assert sum(j["word_dur_s"]) == pytest.approx(tot)
+    assert sum(d for _, d in j["notes"]) == pytest.approx(tot)
+    assert [m for m, _ in j["notes"]] == [64, 64, 67, 62, 62, 62]      # pause con l'altezza della nota dopo
+    assert j["ph_midi"][sim.index("it/o")] == 67 and len(j["ph_midi"]) == len(sim)
+    assert j["expr"] == 1.0
+    # spento a mano: le regole di medit come prima
+    w2 = _WorkerFinto(naturale=True)
+    monkeypatch.setattr(diffsinger, "worker", lambda nome=None: w2)
+    diffsinger.motore(pt, {**par, "natural": False}, 22050)
+    assert "words" not in w2.job
+
+
+def test_voce_maschile_con_un_modello_rvc(monkeypatch):
+    # Chiaki e' una voce femminile: per un uomo canta un'ottava sopra (dove sta bene) e RVC riporta
+    # giu' la voce col timbro del modello; il genere diventa uno spostamento delle formanti
+    import soundfile as sf
+
+    from medit import diffsinger, synth, voce
+    w = _WorkerFinto(naturale=True)
+    monkeypatch.setattr(diffsinger, "worker", lambda nome=None: w)
+    monkeypatch.setattr(voce, "modelli", lambda: [{"name": "uomo", "pth": "u.pth", "index": ""}])
+    chiamate = []
+
+    def rvc(src, dst, model, pitch=0, formant_shift=0.0, **k):
+        chiamate.append((model, pitch, formant_shift))
+        y, sr = sf.read(src)
+        sf.write(dst, np.concatenate([y, y[:1000]]) * 3.0, sr)    # RVC: altro livello, lunghezza diversa
+        return dst
+
+    monkeypatch.setattr(voce, "converti_frase", rvc)
+    ev = [canto.Evento(1.0, 1.5, 55, 96, "can"), canto.Evento(1.5, 2.5, 57, 100, "to")]
+    par = synth.merged("voice", {**presets.SOUNDS["male voice"]["params"], "engine": "diffsinger", "gender": -0.5})
+    assert diffsinger.timbro_di(par) == "uomo"                   # auto = il modello che c'e'
+    pt = canto.partitura(ev, par, "it")
+    y = diffsinger.motore(pt, par, 22050)
+    assert chiamate == [("uomo", -12, -2.0)]
+    assert np.median(np.array(w.job["f0"])) == pytest.approx(440.0, rel=0.03)   # la nota lunga, 57 + 12
+    assert [m for m, _ in w.job["notes"]][1:3] == [67, 69] and w.job["gender"] == 0.0
+    assert len(y) == round(len(pt["f0"]) * canto.FRAME * 22050)  # stessa lunghezza della partitura
+    # la voce del voicebank (timbre vuoto): niente RVC, niente ottava
+    chiamate.clear()
+    w2 = _WorkerFinto(naturale=True)
+    monkeypatch.setattr(diffsinger, "worker", lambda nome=None: w2)
+    diffsinger.motore(pt, {**par, "timbre": ""}, 22050)
+    assert chiamate == [] and [m for m, _ in w2.job["notes"]][1:3] == [55, 57]
+    # note gia' alte (una voce femminile convertita): nessuna ottava
+    alte = canto.partitura([canto.Evento(1.0, 2.0, 69, 96, "la")], par, "it")
+    diffsinger.motore(alte, par, 22050)
+    assert chiamate[-1][1] == 0
+
+
 def test_motore_auto_e_ripiego_sulla_guida(monkeypatch):
     from medit import diffsinger
     assert canto.motore({"engine": "auto"})[0] == "guide"        # nei test non c'e' un voicebank
@@ -271,3 +346,174 @@ def test_stato_del_cantante_dice_come_installarlo():
     from medit import diffsinger
     st = diffsinger.stato()
     assert st["ok"] is False and "medit singer install" in st["hint"] and "Vocal: Chiaki" in st["hint"]
+
+
+# ---- motori lenti: la riproduzione non li aspetta (come il Live Rendering di Synthesizer V)
+
+@pytest.fixture
+def lento(monkeypatch):
+    """Un motore "neurale" finto: lento e riconoscibile (un valore costante)."""
+    import time
+    chiamate = []
+
+    def motore(pt, par, sr, seme=0):
+        chiamate.append(round(pt["t0"], 3))
+        time.sleep(0.05)
+        return np.full(int(len(pt["f0"]) * canto.FRAME * sr), 0.25)
+
+    monkeypatch.setitem(canto.MOTORI, "lento", motore)
+    monkeypatch.setattr(canto, "ASINCRONI", {"lento"})
+    canto.attendi_coda()
+    canto.svuota_coda()
+    canto._CACHE.clear()
+    yield chiamate
+    canto.attendi_coda()
+    canto.svuota_coda()
+    canto._CACHE.clear()
+
+
+def test_un_pezzo_canta_solo_le_sue_frasi():
+    # prima ogni pezzo della riproduzione cantava tutta la clip: con un motore neurale decine di secondi
+    sr = 22050
+    ev = [canto.Evento(2.0 * i, 2.0 * i + 1.0, 60 + i, 96, "la") for i in range(10)]   # 10 frasi
+    canto._CACHE.clear()
+    intero = canto.render_eventi(ev, {}, sr, sr * 21)
+    canto._CACHE.clear()
+    a, n = int(6.5 * sr), sr
+    y = canto.render_eventi(ev, {}, sr, n, start=a)
+    assert len(canto._CACHE) <= 2                        # solo le frasi vicine al tratto
+    assert np.allclose(y, intero[:, a:a + n], atol=1e-6)
+    for a in (0, int(1.1 * sr), int(3.95 * sr), int(5.3 * sr), int(19.5 * sr)):
+        canto._CACHE.clear()
+        assert np.allclose(canto.render_eventi(ev, {}, sr, n, start=a), intero[:, a:a + n], atol=1e-6), a
+
+
+def test_una_frase_si_calcola_una_volta_anche_da_due_thread():
+    # riproduzione e pre-render chiedevano la stessa frase insieme: il motore la cantava due volte
+    import threading
+    import time
+    canto._CACHE.clear()
+    fatte = []
+
+    def fare():
+        fatte.append(1)
+        time.sleep(0.1)
+        return np.ones(3)
+
+    th = [threading.Thread(target=canto._cache, args=("stessa", fare)) for _ in range(4)]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    assert fatte == [1] and np.array_equal(canto._CACHE["stessa"], np.ones(3))
+    canto._CACHE.clear()
+
+
+def test_la_coda_parte_dal_cursore():
+    # prima quello che sta per suonare, poi quello rimasto indietro (il piu' vicino prima)
+    canto.attendi_coda()
+    canto.svuota_coda()
+    canto._SVEGLIA.clear()
+    with canto._LOCK:
+        for t in (1.0, 5.0, 9.0, 13.0):
+            canto._CODA[f"k{t}"] = (t, t + 1, None)
+    canto._STATO["cursore"] = 8.0
+    assert [canto._prossima()[1][0] for _ in range(4)] == [9.0, 13.0, 5.0, 1.0]
+    assert canto._prossima() is None
+
+
+def test_la_riproduzione_non_aspetta_il_motore_lento(lento):
+    sr = 22050
+    par = {"engine": "lento"}
+    ev = [canto.Evento(0.5, 1.5, 60, 96, "la"), canto.Evento(3.0, 4.0, 62, 96, "lo")]
+    avvisi = []
+    canto.AVVISI.append(lambda t0, t1, vuota: avvisi.append((t0, vuota)))
+    try:
+        with canto.senza_attesa(cursore=0.0) as ant:
+            y = canto.render_eventi(ev, par, sr, sr * 5)
+        # subito, con la guida: il motore vero lavora in background
+        assert ant.mancanti == 2 and np.abs(y).max() > 1e-3
+        assert canto.attendi_coda(10)
+        assert lento == [-0.1, 2.4] and avvisi[-1] == (3.0, True)   # t0 = nota - respiro
+        with canto.senza_attesa() as ant:
+            y2 = canto.render_eventi(ev, par, sr, sr * 5)
+        assert ant.mancanti == 0 and not np.allclose(y2, y)
+        assert np.isclose(np.abs(y2).max(), 0.25, atol=0.01)        # ora canta il motore vero
+        assert len(lento) == 2                                       # e non ha rifatto niente
+    finally:
+        canto.AVVISI.pop()
+    # fuori dalla riproduzione (export, analisi) si aspetta il motore: nessuna guida al suo posto
+    canto._CACHE.clear()
+    assert np.isclose(np.abs(canto.render_eventi(ev, par, sr, sr * 5)).max(), 0.25, atol=0.01)
+
+
+def test_pezzi_e_tracce_pronte_con_il_motore_lento(store, lento):
+    store.sing("1 | can-to | A3:1 C4:2\n3 | an-co-ra | E4:1 D4 C4:2")
+    p = store.project
+    t = next(t for t in p.tracks if t.instrument.type == "voice")
+    t.instrument.params["engine"] = "lento"
+    sr = p.sample_rate
+    a, n = render.beat_sample(p, 8, sr), sr
+    with canto.senza_attesa() as ant:
+        render.render_track_dry_window(p, t, sr, a, n, store.base_dir)
+    assert ant.mancanti == 1
+    assert render._cache_get(render._dry_key(p, t, sr, a, n, store.base_dir)) is None   # la guida non resta
+    # il pre-render non aspetta: la traccia voce resta da fare finche' la coda non e' vuota
+    assert render.prepara(p, store.base_dir, attesa=False) == 0
+    assert canto.attendi_coda(10)
+    assert render.prepara(p, store.base_dir, attesa=False) == 1
+    piena = render._PIENE[render._chiave_piena(p, t, sr, store.base_dir)]
+    intero = render.render_track_dry(p, t, sr, piena.shape[-1], store.base_dir)
+    assert np.abs(piena - intero).max() < 1e-6
+    assert sorted(lento) == sorted(set(lento))                     # ogni frase cantata una volta
+
+
+def test_il_pre_render_mette_in_coda_senza_cantare_la_guida(lento, monkeypatch):
+    # il pre-render butta via una traccia voce non pronta: calcolarle la guida era tempo perso
+    guida = []
+    monkeypatch.setattr(canto, "motore_guida", lambda *a, **k: guida.append(1) or np.zeros(100))
+    ev = [canto.Evento(0.5, 1.5, 60, 96, "la"), canto.Evento(3.0, 4.0, 62, 96, "lo")]
+    with canto.senza_attesa(solo_coda=True) as ant:
+        canto.render_eventi(ev, {"engine": "lento"}, 22050, 22050 * 5)
+    assert ant.mancanti == 2 and guida == []
+    assert canto.attendi_coda(10) and len(lento) == 2
+
+
+def test_rap_e_parlato_a_tempo():
+    # stile rap: le sillabe restano dove sono sul beat, l'intonazione e' da parlato (registro della
+    # voce, frase che scende, tonica che sale, niente vibrato), le note scritte non si cantano
+    from medit import synth
+    ev = [canto.Evento(1.0 + 0.2 * i, 1.2 + 0.2 * i, p, 104 if i == 2 else 96, s)
+          for i, (p, s) in enumerate(zip([60, 67, 72, 64, 60, 62], ["pas", "so", "la", "not", "te", "va"]))]
+    par = synth.merged("voice", {**presets.SOUNDS["rap voice"]["params"], "timbre": ""})
+    pt = canto.partitura(ev, par, "it")
+    tt = pt["t0"] + np.arange(len(pt["f0"])) * canto.FRAME
+    nota = lambda i: (tt >= ev[i].t0) & (tt < ev[i].t1)   # noqa: E731
+    assert abs(np.median(pt["f0"]) - 47) < 2.5                       # il registro di parlato, non le note
+    assert np.ptp(pt["f0"][nota(1)]) < 2.0                           # niente salto di quinta, niente vibrato
+    assert pt["f0"][nota(2)].max() > pt["f0"][nota(3)].max() + 1.0   # la tonica sale
+    assert pt["f0"][nota(5)][-1] < pt["f0"][nota(0)][0] - 3          # la frase scende e la chiusa cade
+    assert [round(a, 2) for _, a, _ in pt["note"]] == [round(e.t0 - pt["t0"], 2) for e in ev]   # tempi intatti
+    # rap_melody = 1: le note scritte tornano a contare
+    pt1 = canto.partitura(ev, {**par, "rap_melody": 1.0}, "it")
+    assert pt1["f0"][nota(2)].mean() - pt1["f0"][nota(0)].mean() > 8
+
+
+def test_rap_col_timbro_niente_modello_di_intonazione(monkeypatch):
+    from medit import diffsinger, synth, voce
+    w = _WorkerFinto(naturale=True)
+    monkeypatch.setattr(diffsinger, "worker", lambda nome=None: w)
+    monkeypatch.setattr(voce, "modelli", lambda: [{"name": "uomo", "pth": "u.pth", "index": ""}])
+    chiamate = []
+
+    def rvc(src, dst, model, pitch=0, formant_shift=0.0, **k):
+        import shutil
+        chiamate.append(pitch)
+        shutil.copy(src, dst)
+        return dst
+
+    monkeypatch.setattr(voce, "converti_frase", rvc)
+    ev = [canto.Evento(1.0, 1.2, 72, 96, "can"), canto.Evento(1.2, 1.6, 74, 96, "to")]   # note alte ma e' rap
+    par = synth.merged("voice", presets.SOUNDS["rap voice"]["params"] | {"engine": "diffsinger"})
+    diffsinger.motore(canto.partitura(ev, par, "it"), par, 22050)
+    assert w.job["pitch_model"] is False and chiamate == [-12]   # l'ottava la decide il parlato (Si2)

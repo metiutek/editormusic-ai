@@ -80,6 +80,7 @@ export default function App() {
     api('/api/domanda').then(r => r?.domanda && setQuestion(r.domanda)).catch(() => {})
     return connectEvents(ev => {
       if (ev.type === 'project') ricarica()
+      if (ev.type === 'voice') player.current.voiceReady(ev.t0, ev.t1)   // la voce vera ha sostituito la guida
       if (ev.type === 'domande') setQuestion({ id: ev.id, domande: ev.domande })
       if (ev.type === 'domande_chiuse') setQuestion(q => (q && q.id === ev.id ? null : q))
     })

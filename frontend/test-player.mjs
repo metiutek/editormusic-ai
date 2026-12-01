@@ -31,16 +31,24 @@ class Ctx {
 }
 globalThis.window = { AudioContext: Ctx }
 
-let server = () => 0.1                       // (inizio, durata) -> secondi di calcolo
+// (inizio, durata) -> secondi di calcolo; oppure {dopo, status} (errore HTTP), {dopo, rete: true}
+// (fetch rifiuta), Infinity (non risponde mai: il fetch finto ignora l'abort, come uno lento)
+let server = () => 0.1
 let richieste = []
 globalThis.fetch = (url) => {
   const q = new URL(url, 'http://x').searchParams
   const start = Number(q.get('start'))
   const dur = Number(q.get('dur'))
   richieste.push({ start, dur, t: T })
+  const r = server(start, dur)
+  if (typeof r === 'object') {
+    return new Promise((res, rej) => addTimer(() => r.rete
+      ? rej(new TypeError('Failed to fetch'))
+      : res({ ok: false, status: r.status, json: async () => ({ detail: `errore ${r.status}` }) }), r.dopo * 1000, false))
+  }
   return new Promise(res => addTimer(() => res({
     ok: true, arrayBuffer: async () => ({ duration: dur, song: start }),
-  }), server(start, dur) * 1000, false))
+  }), r * 1000, false))
 }
 
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)) }
@@ -124,6 +132,129 @@ if (!solo) {
   assert.ok(dopo && dopo.start > 30 && dopo.start < 31, `dopo la modifica si chiede da ${dopo?.start}`)
   assert.ok(dopo.dur <= 3, "il primo pezzo dopo una modifica e' corto")
   assert.ok(r.tutto > 0.99, 'una modifica non apre buchi')
+}
+
+// la voce vera di una frase arriva dal motore di canto (prima suonava la guida): si rifanno i
+// pezzi solo se la frase cade nell'audio gia' in coda, non se e' passata o ancora lontana
+{
+  T = 0; timers = []; fonti = []; richieste = []
+  server = k(0.1)
+  const p = new Player()
+  p.setSongEnd(600)
+  const partito = p.play('r1', 0)
+  await avanza(10)
+  await partito
+  if (!solo) {
+    assert.equal(p.voiceReady(2, 3), false, "frase gia' suonata: niente")
+    assert.equal(p.voiceReady(60, 61), false, "frase lontana: la si prendera' quando tocca")
+    assert.equal(p.voiceReady(12, 13), true, 'frase nei pezzi in coda: si rifanno')
+  }
+  await avanza(30)
+  if (!solo) {
+    const dopo = richieste.find(q => q.t >= 10)
+    assert.ok(dopo && dopo.start > 10 && dopo.start < 11, `dopo la voce si chiede da ${dopo?.start}`)
+    assert.ok(copertura(p.startedAt, T) > 0.99, 'la voce nuova non apre buchi')
+  }
+  p.stop()
+  console.log('voce pronta: pezzi rifatti solo quando serve')
+}
+
+// prima: una richiesta che non tornava piu' (server fermo dietro un'analisi) teneva il player
+// in attesa per sempre, cursore avanti e niente audio. Ora scade, si salta avanti e si riprende.
+async function conErrori(nome, risposta, durata = 90) {
+  T = 0; timers = []; fonti = []; richieste = []
+  server = risposta
+  const p = new Player()
+  const errori = []
+  p.onError = e => errori.push(e.message)
+  p.setSongEnd(600)
+  const partito = p.play('r1', 0)
+  await avanza(durata)
+  await partito
+  const r = { p, errori, playing: p.playing, coda: copertura(T - 30, T) }
+  console.log(`${nome.padEnd(34)} ultimi 30 s ${(100 * r.coda).toFixed(1)}%  errori ${errori.length}  suona ${r.playing}`)
+  p.stop()
+  return r
+}
+
+let appeso = true
+r = await conErrori('una richiesta appesa a t=20', (start, dur) => {
+  if (appeso && T > 20) { appeso = false; return Infinity }
+  return k(0.1)(start, dur)
+})
+if (!solo) {
+  assert.ok(r.playing, 'una richiesta appesa non ferma il play')
+  assert.deepEqual(r.errori, [], 'un timeout isolato non e\' un errore da mostrare')
+  assert.ok(r.coda > 0.99, 'dopo il timeout la riproduzione riprende piena')
+}
+
+let cadute = 0
+r = await conErrori('rete giu\' per due richieste', (start, dur) => {
+  if (T > 20 && cadute < 2) { cadute++; return { dopo: 0.05, rete: true } }
+  return k(0.1)(start, dur)
+})
+if (!solo) {
+  assert.ok(r.playing && r.errori.length === 0, 'due errori di rete di fila: si riprova')
+  assert.ok(r.coda > 0.99, 'dopo gli errori di rete si torna a suonare')
+}
+
+r = await conErrori('server sempre giu\' (503)', (start, dur) => T > 20 ? { dopo: 0.05, status: 503 } : k(0.1)(start, dur), 40)
+if (!solo) assert.ok(!r.playing && r.errori.length === 1, 'errori passeggeri ripetuti: si ferma e lo dice, una volta')
+
+r = await conErrori('file mancante (400)', (start, dur) => T > 20 ? { dopo: 0.05, status: 400 } : k(0.1)(start, dur), 40)
+if (!solo) assert.ok(!r.playing && r.errori[0] === 'errore 400', 'un errore della canzone ferma subito il play')
+
+// l'errore di una richiesta fatta prima di una modifica non ferma il play: quella dopo va
+{
+  T = 0; timers = []; fonti = []; richieste = []
+  let vecchie = true
+  server = (start, dur) => vecchie && T >= 29 ? { dopo: 2, status: 400 } : k(0.1)(start, dur)
+  const p = new Player()
+  const errori = []
+  p.onError = e => errori.push(e.message)
+  p.setSongEnd(600)
+  const partito = p.play('r1', 0)
+  await avanza(29)
+  await partito
+  // si aspetta che parta una richiesta che fallira' tra 2 s
+  while (!(p.inflight && richieste.at(-1).t >= 29) && T < 35) await avanza(T + 0.01)
+  vecchie = false
+  if (!solo) assert.ok(p.inflight, "una richiesta e' in volo")
+  await p.changed('r2')                  // la modifica la rende superata
+  await avanza(60)
+  if (!solo) {
+    assert.deepEqual(errori, [], "l'errore di una richiesta superata non si mostra")
+    assert.ok(p.playing, "l'errore di una richiesta superata non ferma il play")
+    assert.ok(copertura(T - 20, T) > 0.99, 'dopo la modifica suona tutto')
+  }
+  p.stop()
+  console.log('errore di una richiesta superata: ignorato')
+}
+
+// l'uscita audio non parte (cuffie Bluetooth spente): l'orologio del contesto resta fermo. Il play si
+// ferma e lo dice, invece di restare muto; al play dopo un contesto nuovo
+{
+  T = 0; timers = []; fonti = []; richieste = []
+  server = k(0.1)
+  class Fermo extends Ctx { get currentTime() { return 0 } }
+  window.AudioContext = Fermo
+  const p = new Player()
+  const errori = []
+  p.onError = e => errori.push(e.message)
+  p.setSongEnd(600)
+  const partito = p.play('r1', 0)
+  await avanza(0.2)
+  const rotto = p.ctx
+  await avanza(3)
+  await partito
+  window.AudioContext = Ctx
+  if (!solo) {
+    assert.ok(!p.playing, "con l'uscita ferma il play si ferma")
+    assert.equal(errori.length, 1)
+    assert.match(errori[0], /audio output/)
+    assert.ok(rotto && p.ctx !== rotto, 'il contesto rotto si butta: il prossimo play ne apre uno nuovo')
+  }
+  console.log('uscita audio ferma: il play lo dice')
 }
 
 console.log('player ok')

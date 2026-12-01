@@ -139,3 +139,69 @@ export function scalePcs(key, mode) {
   const root = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 }[key] ?? 0
   return (SCALE[mode] || SCALE.major).map(i => (root + i) % 12)
 }
+
+// Comandi "/" della chat (comandi.py): il nome e gli argomenti di quello che si scrive
+export function leggiComando(testo) {
+  const m = /^\/([\w.:-]+)(?:\s+([\s\S]*))?$/.exec((testo || '').trim())
+  return m ? { nome: m[1], args: (m[2] || '').trim() } : null
+}
+
+// L'elenco del menu mentre si scrive il primo pezzo ("/", "/co", "/mix:"): prima chi
+// comincia cosi', poi chi lo contiene; null quando il menu non va aperto.
+export function filtraComandi(lista, testo) {
+  const m = /^\/(\S*)$/.exec(testo || '')
+  if (!m) return null
+  const q = m[1].toLowerCase()
+  const voci = lista || []
+  const inizio = voci.filter(c => c.name.toLowerCase().startsWith(q))
+  const dentro = voci.filter(c => !c.name.toLowerCase().startsWith(q) &&
+    (c.name.toLowerCase().includes(q) || (q.length > 2 && (c.description || '').toLowerCase().includes(q))))
+  return [...inizio, ...dentro]
+}
+
+// Il testo di /help: i comandi raggruppati per provenienza
+export function aiutoComandi(lista) {
+  const gruppi = {}
+  for (const c of lista || []) {
+    (gruppi[c.source] ||= []).push(`/${c.name}${c.hint ? ' ' + c.hint : ''}${c.description ? ' — ' + c.description : ''}`)
+  }
+  return Object.entries(gruppi).map(([fonte, righe]) => `${fonte}\n${righe.join('\n')}`).join('\n\n')
+}
+
+// ---- gobbo karaoke: le righe del testo delle sezioni sulle battute ----
+// Ogni riga non vuota di una sezione prende un tratto della sezione: "5 | testo" la fissa alla
+// battuta 5 (lo stesso formato di sing: le note dopo un secondo "|" non si leggono), le altre si
+// dividono la sezione in parti uguali (8 righe su 8 battute = una a battuta). Le etichette tipo
+// "[Verse]" non si leggono.
+export function righeKaraoke(sections) {
+  const out = []
+  for (const s of [...sections].sort((a, b) => a.bar - b.bar)) {
+    const righe = (s.lyrics || '').split('\n').map(r => r.trim()).filter(r => r && !/^\[.*\]$/.test(r))
+    if (!righe.length) continue
+    const fisse = righe.map(r => { const m = r.match(/^(\d+(?:\.\d+)?)\s*\|\s*(.*)$/); return m ? { bar: Number(m[1]), text: m[2].split('|')[0].trim() } : { bar: null, text: r } })
+    const libere = fisse.filter(r => r.bar === null).length
+    const passo = libere ? s.bars / libere : 0
+    let k = 0
+    for (const r of fisse) {
+      const bar0 = r.bar ?? s.bar + k++ * passo
+      out.push({ bar0, text: r.text, section: s.name })
+    }
+  }
+  out.sort((a, b) => a.bar0 - b.bar0)
+  for (let i = 0; i < out.length; i++) {
+    const s = sections.find(x => x.name === out[i].section && out[i].bar0 >= x.bar && out[i].bar0 < x.bar + x.bars)
+    const fineSez = s ? s.bar + s.bars : out[i].bar0 + 1
+    out[i].bar1 = Math.min(i + 1 < out.length ? out[i + 1].bar0 : fineSez, fineSez)
+  }
+  return out
+}
+
+// la riga sotto il cursore (bar, 1-based, con i decimali): indice, avanzamento 0-1 dentro la riga
+export function rigaAl(righe, bar) {
+  for (let i = 0; i < righe.length; i++) {
+    const r = righe[i]
+    if (bar >= r.bar0 && bar < r.bar1) return { i, progress: (bar - r.bar0) / Math.max(1e-6, r.bar1 - r.bar0) }
+  }
+  const dopo = righe.findIndex(r => r.bar0 > bar)
+  return { i: -1, next: dopo, progress: 0 }
+}

@@ -238,3 +238,35 @@ def test_every_chain_is_valid_and_has_a_family(store):
     t = store.add_track(kind="audio", name="Vox")
     store.apply_chain("Vox", "vocal trap", replace=True)
     assert [e.type for e in store.project.track("Vox").effects][0] == "autotune"
+
+
+def test_fix_timing_rimette_la_voce_sul_beat(store, tmp_path):
+    # un take rap fuori tempo (sillabe sintetiche spostate fino a +-55 ms dai sedicesimi): dopo fix_timing
+    # gli attacchi stanno sulla griglia, la durata non cambia, l'undo torna al take originale
+    import numpy as np
+    import soundfile as sf
+    sr, spb = 22050, 0.5                                  # la canzone del fixture: 120 BPM
+    rng = np.random.default_rng(3)
+    veri = 0.5 + np.arange(24) * 0.25 * spb
+    att = veri + rng.uniform(-0.055, 0.055, len(veri))
+    x = np.zeros(int(sr * (veri[-1] + 1.0)))
+    for t in att:
+        i, n, v = int(t * sr), int(0.02 * sr), int(0.08 * sr)
+        x[i:i + n] += rng.normal(0, 0.3, n) * np.hanning(n)
+        x[i + n:i + n + v] += 0.5 * np.sin(2 * np.pi * 140 * np.arange(v) / sr) * np.hanning(v)
+    f = tmp_path / "take.wav"
+    sf.write(f, x, sr)
+    r = store.add_audio(str(f), bar=1, detect=False)
+    c = store.project.clip(r["id"])[1]
+    prima = c.asset
+    out = store.fix_timing(r["id"], grid=0.25)
+    assert out["moved"] >= 18 and out["off_grid_ms_before"] > 15
+    assert out["off_grid_ms_after"] < out["off_grid_ms_before"] / 2
+    assert c.asset != prima and c.offset == 0.0
+    nuovo = store.project.asset(c.asset)
+    assert abs(nuovo.duration - len(x) / sr) < 0.01           # stessa durata: il resto della canzone non si sposta
+    store.undo()
+    assert store.project.clip(r["id"])[1].asset == prima
+    with pytest.raises(EditError, match="quantize"):
+        store.add_drums(genre="pop", bars=1)
+        store.fix_timing(store.project.tracks[-1].clips[0].id)

@@ -30,8 +30,8 @@ from typing import Any
 
 import numpy as np
 
-from . import (ace, ai, analyze, audio_io, canto, cloud, comfy, diffsinger, midi_io, presets, render, separa, synth, theory,
-               trascrivi, uvr, voce)
+from . import (ace, ai, allinea, analyze, audio_io, canto, cloud, comfy, diffsinger, midi_io, presets, render, separa, synth,
+               theory, trascrivi, uvr, voce)
 from . import effects as fx
 from .model import (
     AUDIO_EXTS,
@@ -450,7 +450,10 @@ class Store:
             out["automation"] = [{"target": a.target, "points": len(a.points)} if detail != "full" else
                                  {"target": a.target, "points": [[self._bar(b), v] for b, v in a.points]}
                                  for a in t.automation]
-        if detail != "brief":
+        if detail == "normal":
+            # una riga per clip: lo stesso contenuto in meta' dei token (lo stato va al modello)
+            out["clips"] = [self._clip_riga(c) for c in sorted(t.clips, key=lambda c: c.start)]
+        elif detail != "brief":
             out["clips"] = [self.clip_view(c, detail) for c in sorted(t.clips, key=lambda c: c.start)]
         else:
             out["clips"] = len(t.clips)
@@ -480,6 +483,19 @@ class Store:
         if c.muted:
             out["muted"] = True
         return out
+
+    def _clip_riga(self, c: Clip) -> str:
+        """``clip_view`` in una riga: 'C1a2b "Strofa" bar 9 +8 bars, 64 notes C3-G4, muted'."""
+        v = self.clip_view(c)
+        r = f'{v["id"]} {json.dumps(v["name"], ensure_ascii=False)} bar {v["bar"]:g} +{v["bars"]:g} bars'
+        if "notes" in v:
+            r += f', {v["notes"]} notes' + (f' {v["range"]}' if "range" in v else "")
+        else:
+            r += f', asset {v["asset"]}' + (f' offset_s {v["offset_s"]:g}' if "offset_s" in v else "")
+        for k in ("loop_bars", "gain_db", "fade_in", "fade_out", "transpose"):
+            if k in v:
+                r += f", {k} {v[k]:g}"
+        return r + (", muted" if v.get("muted") else "")
 
     @staticmethod
     def _note_list(c: Clip) -> list:
@@ -1180,6 +1196,62 @@ class Store:
             q = theory.quantize([to_dict(n) for n in c.notes], grid, strength, swing, lengths)
             c.notes = [Note(**n) for n in q]
         return {"clip": c.id, "notes": len(c.notes), "grid": grid}
+
+    def fix_timing(self, clip: str, grid: float = 0.25, strength: float = 1.0, max_shift: float | None = None) -> dict:
+        """Una clip audio fuori tempo (una voce rap, un take) rimessa sul beat: l'attacco di ogni sillaba
+        va sul punto piu' vicino della griglia (beat: 0.25 sedicesimi, 0.5 ottavi, 1/3 terzine) e l'audio in
+        mezzo si stira senza cambiare altezza. ``strength`` 0-1 (0.7 = tiene un po' di groove);
+        ``max_shift`` in beat (default mezza griglia): piu' lontano resta dov'e'. Nuovo file sulla stessa
+        clip: l'undo torna al take originale."""
+        if grid <= 0:
+            raise EditError("grid must be > 0 beats")
+        p = self.project
+        t, c = self._clip(clip)
+        if c.kind != "audio":
+            raise EditError(f"{c.name or c.id} is a MIDI clip: use quantize for notes")
+        if c.loop_length > 0:
+            raise EditError("the clip loops: fix the timing of the loop's source clip instead")
+        sr, spb = p.sample_rate, p.seconds_per_beat
+        src = render._loader(p, self.base_dir, sr)(c.asset) if c.asset else None
+        if src is None:
+            raise EditError(f"the audio of {c.name or c.id} cannot be read (file missing?)")
+        if c.transpose:
+            src = render._trasposto(src, c.transpose)
+        i0 = int(c.offset * sr)
+        x = src[:, i0:i0 + render.beat_sample(p, c.length, sr)].astype(np.float64)
+        if x.shape[-1] < sr // 4:
+            raise EditError("the clip is too short")
+        durata = x.shape[-1] / sr
+        att = allinea.attacchi(x, sr)
+        coppie = allinea.mappa_griglia(c.start + att / spb, grid, float(np.clip(strength, 0.0, 1.0)), max_shift)
+        # ancore: inizio e fine fermi, attacchi spostati (sempre in avanti, almeno 20 ms fra uno e l'altro)
+        da, a = [0.0], [0.0]
+        for b0, b1 in coppie:
+            s, d = (b0 - c.start) * spb, (b1 - c.start) * spb
+            if s - da[-1] >= 0.02 and d - a[-1] >= 0.02 and durata - s >= 0.02 and durata - d >= 0.02:
+                da.append(s)
+                a.append(d)
+        da.append(durata)
+        a.append(durata)
+        if len(da) <= 2:
+            raise EditError(f"no syllables found to move in {c.name or c.id} (is it silent, or already in time?)")
+        y = allinea.deforma(x, sr, da, a, x.shape[-1])
+
+        def fuori(attacchi_s: np.ndarray) -> float:   # ms dalla griglia, mediana (misurata, non stimata)
+            v = [abs(b - round(b / grid) * grid) * spb * 1000 for b in c.start + attacchi_s / spb]
+            return round(float(np.median(v)), 1) if v else 0.0
+        d = self.assets_dir() / "voice"
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / f"timing_{c.id}_{uuid.uuid4().hex[:6]}.wav"
+        audio_io.write(tmp, y, sr, 24)
+        try:
+            with self._edit():
+                nuovo = self._asset_da(tmp, f"{c.name or 'take'} (in time)", ".wav", f"fix_timing grid {grid}")
+                c.asset, c.offset, c.transpose = nuovo.id, 0.0, 0
+        finally:
+            tmp.unlink(missing_ok=True)
+        return {"clip": c.id, "onsets": len(att), "moved": len(da) - 2, "grid": grid,
+                "off_grid_ms_before": fuori(att), "off_grid_ms_after": fuori(allinea.attacchi(y, sr))}
 
     def humanize(self, clip: str, timing: float = 0.015, velocity: float = 8, seed: int = 0) -> dict:
         """Piccole imprecisioni di tempo (beat) e velocity: suona meno da macchina."""

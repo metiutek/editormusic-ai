@@ -12,6 +12,7 @@ in ogni effetto che lo ha (si calcola il bagnato pieno e poi si dosa).
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Callable
 
 import numpy as np
@@ -19,7 +20,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.signal import fftconvolve, lfilter, resample_poly
 
 from . import intonazione
-from .synth import _pan_gains, biquad, filter_sweep
+from .synth import _pan_gains, biquad, filter_sweep, senza_denormali
 from .theory import SCALES, TheoryError, scale_pcs
 
 
@@ -222,17 +223,20 @@ def _ir(sr: int, decay: float, predelay_ms: float, damping: float, width: float,
 
 
 _IR_CACHE: dict[tuple, np.ndarray] = {}
+_IR_LOCK = threading.Lock()     # il riverbero gira in piu' thread insieme (play, pre-render, analisi)
 
 
 def fx_reverb(x, sr, p, ctx):
     chiave = (sr, round(p["decay"], 3), round(p["predelay_ms"], 1), round(p["damping"], 3),
               round(_f(p["width"]), 3), int(ctx.get("seed", 0)) % 97)
-    ir = _IR_CACHE.get(chiave)
+    with _IR_LOCK:
+        ir = _IR_CACHE.get(chiave)
     if ir is None:
         ir = _ir(sr, p["decay"], p["predelay_ms"], p["damping"], _f(p["width"]), chiave[-1])
-        if len(_IR_CACHE) > 16:
-            _IR_CACHE.pop(next(iter(_IR_CACHE)))
-        _IR_CACHE[chiave] = ir
+        with _IR_LOCK:
+            while len(_IR_CACHE) > 16:
+                _IR_CACHE.pop(next(iter(_IR_CACHE)))
+            _IR_CACHE[chiave] = ir
     src = x
     if p["low_cut"] > 0:
         b, a = biquad("highpass", p["low_cut"], 0.707, sr)
@@ -732,6 +736,7 @@ def validate(name: str, params: dict | None, partial: bool = False) -> dict:
     return out
 
 
+@senza_denormali()
 def apply(name: str, x: np.ndarray, sr: int, params: dict, ctx: dict,
           curves: dict[str, np.ndarray] | None = None) -> np.ndarray:
     """Applica un effetto (con le eventuali curve di automazione)."""

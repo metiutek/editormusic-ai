@@ -24,6 +24,8 @@ import mimetypes
 import os
 import shutil
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -204,7 +206,9 @@ def _indirizzo(p: dict, cfg: dict) -> str:
 
 
 def claude_exe() -> str | None:
-    return os.environ.get("MEDIT_CLAUDE") or shutil.which("claude")
+    if scelto := os.environ.get("MEDIT_CLAUDE"):
+        return scelto if Path(scelto).is_file() else None
+    return shutil.which("claude")
 
 
 def _pronto(p: dict, cfg: dict) -> str | None:
@@ -672,9 +676,6 @@ def run_claude_code(p: dict, cfg: dict, stato_chat: dict, contenuto: list[dict],
         return
     # la lettura dell'uscita blocca: e' un filo a parte che ferma il processo
     # quando l'utente preme "ferma"
-    import threading
-    import time
-
     fermato = threading.Event()
 
     def sorveglia() -> None:
@@ -690,58 +691,7 @@ def run_claude_code(p: dict, cfg: dict, stato_chat: dict, contenuto: list[dict],
         assert proc.stdin is not None and proc.stdout is not None
         proc.stdin.write(prompt.encode("utf-8"))
         proc.stdin.close()
-        aperti: dict[str, str] = {}
-        scritto = False   # c'e' gia' del testo: un blocco nuovo va staccato dal precedente
-        for raw in proc.stdout:
-            try:
-                ev = json.loads(raw.decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            tipo = ev.get("type")
-            if ev.get("session_id"):
-                stato_chat["sessione"] = ev["session_id"]
-            if tipo == "stream_event":
-                e = ev.get("event") or {}
-                d = e.get("delta") or {}
-                if e.get("type") == "content_block_delta" and d.get("type") == "text_delta":
-                    scritto = True
-                    yield {"type": "text", "text": d.get("text", "")}
-                elif e.get("type") == "content_block_start" and scritto and \
-                        (e.get("content_block") or {}).get("type") == "text":
-                    yield {"type": "text", "text": "\n\n"}
-                elif e.get("type") == "content_block_start" and (e.get("content_block") or {}).get("type") == "thinking":
-                    yield {"type": "thinking"}
-            elif tipo == "assistant":
-                for b in (ev.get("message") or {}).get("content") or []:
-                    if b.get("type") == "tool_use":
-                        grezzo = b.get("name", "")
-                        # i passaggi interni di Claude Code (ricerca strumenti...)
-                        # non dicono niente a chi fa musica: si mostrano solo medit e Read
-                        if grezzo in _INTERNI or (cfg["accesso"] == "editor" and not grezzo.startswith(
-                                PREFISSO_MCP) and grezzo not in ("Read", "Glob", "WebFetch",
-                                                                 "WebSearch")):
-                            continue
-                        nome = grezzo.removeprefix(PREFISSO_MCP)
-                        aperti[b.get("id", "")] = nome
-                        yield {"type": "tool", "name": nome, "input": b.get("input") or {}}
-            elif tipo == "user":
-                for b in (ev.get("message") or {}).get("content") or []:
-                    if isinstance(b, dict) and b.get("type") == "tool_result":
-                        if b.get("tool_use_id", "") not in aperti:
-                            continue
-                        nome = aperti.pop(b.get("tool_use_id", ""))
-                        if b.get("is_error"):
-                            testo = b.get("content")
-                            if isinstance(testo, list):
-                                testo = " ".join(x.get("text", "") for x in testo if isinstance(x, dict))
-                            yield {"type": "tool_error", "name": nome, "message": str(testo)[:300]}
-                        else:
-                            yield {"type": "tool_done", "name": nome}
-            elif tipo == "result":
-                if ev.get("is_error"):
-                    yield {"type": "error", "message": str(ev.get("result") or ev.get("subtype"))[:400]}
-                else:
-                    yield {"type": "done"}
+        yield from eventi_claude_code(proc.stdout, stato_chat, cfg, cwd)
         code = proc.wait()
         if fermato.is_set():
             yield {"type": "stopped"}
@@ -753,6 +703,160 @@ def run_claude_code(p: dict, cfg: dict, stato_chat: dict, contenuto: list[dict],
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+
+def eventi_claude_code(righe: Any, stato_chat: dict, cfg: dict, cwd: str | None = None) -> Iterator[dict]:
+    """Le righe stream-json di ``claude -p`` -> eventi della chat.
+
+    I comandi locali di Claude Code (``/context``, ``/usage``...) non passano dal
+    modello: arrivano come messaggio ``<synthetic>`` e come ``result`` con
+    ``local_command``. L'evento ``init`` porta l'elenco dei comandi ``/``.
+    """
+    prima = stato_chat.get("sessione")
+    aperti: dict[str, str] = {}
+    scritto = False   # c'e' gia' del testo: un blocco nuovo va staccato dal precedente
+    for raw in righe:
+        try:
+            ev = json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        tipo = ev.get("type")
+        if ev.get("session_id"):
+            stato_chat["sessione"] = ev["session_id"]
+        if tipo == "system" and ev.get("subtype") == "init":
+            ricorda_comandi(cwd, ev)
+        elif tipo == "stream_event":
+            e = ev.get("event") or {}
+            d = e.get("delta") or {}
+            if e.get("type") == "content_block_delta" and d.get("type") == "text_delta":
+                scritto = True
+                yield {"type": "text", "text": d.get("text", "")}
+            elif e.get("type") == "content_block_start" and scritto and \
+                    (e.get("content_block") or {}).get("type") == "text":
+                yield {"type": "text", "text": "\n\n"}
+            elif e.get("type") == "content_block_start" and (e.get("content_block") or {}).get("type") == "thinking":
+                yield {"type": "thinking"}
+        elif tipo == "assistant":
+            messaggio = ev.get("message") or {}
+            sintetico = messaggio.get("model") == "<synthetic>"
+            for b in messaggio.get("content") or []:
+                if sintetico and b.get("type") == "text" and b.get("text"):
+                    # l'uscita di un comando locale: non arriva a pezzi come il testo del modello
+                    yield {"type": "text", "text": ("\n\n" if scritto else "") + b["text"]}
+                    scritto = True
+                elif b.get("type") == "tool_use":
+                    grezzo = b.get("name", "")
+                    # i passaggi interni di Claude Code (ricerca strumenti...)
+                    # non dicono niente a chi fa musica: si mostrano solo medit e Read
+                    if grezzo in _INTERNI or (cfg["accesso"] == "editor" and not grezzo.startswith(
+                            PREFISSO_MCP) and grezzo not in ("Read", "Glob", "WebFetch",
+                                                             "WebSearch")):
+                        continue
+                    nome = grezzo.removeprefix(PREFISSO_MCP)
+                    aperti[b.get("id", "")] = nome
+                    yield {"type": "tool", "name": nome, "input": b.get("input") or {}}
+        elif tipo == "user":
+            for b in (ev.get("message") or {}).get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    if b.get("tool_use_id", "") not in aperti:
+                        continue
+                    nome = aperti.pop(b.get("tool_use_id", ""))
+                    if b.get("is_error"):
+                        testo = b.get("content")
+                        if isinstance(testo, list):
+                            testo = " ".join(x.get("text", "") for x in testo if isinstance(x, dict))
+                        yield {"type": "tool_error", "name": nome, "message": str(testo)[:300]}
+                    else:
+                        yield {"type": "tool_done", "name": nome}
+        elif tipo == "result":
+            locale = ev.get("local_command")
+            if locale and locale != "compact":
+                # un comando locale non e' una conversazione: si riprende quella di prima
+                stato_chat["sessione"] = prima
+            if ev.get("is_error"):
+                yield {"type": "error", "message": str(ev.get("result") or ev.get("subtype"))[:400]}
+            else:
+                if locale and not scritto and ev.get("result"):
+                    yield {"type": "text", "text": str(ev["result"])}
+                    scritto = True
+                yield {"type": "done"}
+
+
+# --------------------------------------------------------------------------
+# i comandi "/" di Claude Code
+# --------------------------------------------------------------------------
+
+# Quelli che nella chat di medit non hanno senso: li fa medit (clear, model, effort)
+# o vivono solo nel terminale
+COMANDI_ESCLUSI = {"clear", "model", "effort", "color", "focus", "heapdump", "rename", "config",
+                   "output-style", "fast", "doctor", "reload-plugins", "workflow-launch-exec"}
+_COMANDI: dict[str, list[str]] = {}
+_COMANDI_LOCK = threading.Lock()
+
+
+def _chiave_comandi(cwd: str | None) -> str:
+    return str(Path(cwd).resolve()) if cwd else ""
+
+
+def ricorda_comandi(cwd: str | None, init: dict) -> list[str]:
+    """I comandi dall'evento ``init`` di Claude Code, per l'elenco della chat."""
+    terminale = set(init.get("terminal_slash_commands") or [])
+    nomi = [n for n in init.get("slash_commands") or [] if isinstance(n, str) and n
+            and not n.startswith("_") and n not in terminale and n not in COMANDI_ESCLUSI]
+    _COMANDI[_chiave_comandi(cwd)] = nomi
+    return nomi
+
+
+def comandi_claude_code(cfg: dict, cwd: str | None, timeout: float = 60.0) -> list[str]:
+    """I comandi ``/`` che il Claude Code installato conosce (skill, plugin, comandi propri).
+
+    Li dice l'evento ``init`` di ``claude -p``, prima di qualunque chiamata al
+    modello: si legge quello e si ferma il processo. Restano in memoria; ogni
+    turno in chat li aggiorna.
+    """
+    chiave = _chiave_comandi(cwd)
+    if chiave in _COMANDI:
+        return _COMANDI[chiave]
+    exe = claude_exe()
+    if not exe:
+        return []
+    with _COMANDI_LOCK:
+        if chiave in _COMANDI:
+            return _COMANDI[chiave]
+        args = _comando_claude(exe) + ["-p", "--output-format", "stream-json", "--verbose",
+                                       "--no-session-persistence"] + argomenti_accesso(cfg)
+        env = {**os.environ}
+        env.pop("CLAUDECODE", None)
+        try:
+            proc = subprocess.Popen(
+                args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                cwd=cwd or None, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:
+            return []
+        timer = threading.Timer(timeout, proc.kill)
+        timer.start()
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            # un comando locale: anche se il processo non si ferma in tempo non costa niente
+            proc.stdin.write(b"/context")
+            proc.stdin.close()
+            for raw in proc.stdout:
+                try:
+                    ev = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("type") == "system" and ev.get("subtype") == "init":
+                    return ricorda_comandi(cwd, ev)
+        except OSError:
+            pass
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+        return []
 
 
 # --------------------------------------------------------------------------

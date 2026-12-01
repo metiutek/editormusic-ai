@@ -77,16 +77,16 @@ def _nome_plugin(radice: Path) -> str:
         return radice.name
 
 
-def _cartelle_plugin(base: Path, profondita: int = 4) -> list[Path]:
-    """Le cartelle ``skills`` dei plugin, senza cestino ne' copie per altri editor."""
+def _cartelle_plugin(base: Path, profondita: int = 4, nome: str = "skills") -> list[Path]:
+    """Le cartelle ``skills`` (o ``commands``) dei plugin, senza cestino ne' copie per altri editor."""
     out = []
     if not base.is_dir():
         return out
     for radice, dirs, _ in os.walk(base):
         livello = len(Path(radice).relative_to(base).parts)
         dirs[:] = [d for d in dirs if not d.startswith(".") and livello < profondita]
-        if "skills" in dirs:
-            out.append(Path(radice) / "skills")
+        if nome in dirs:
+            out.append(Path(radice) / nome)
     # piu' versioni dello stesso plugin: la piu' recente per prima
     return sorted(out, key=lambda p: p.stat().st_mtime, reverse=True)
 

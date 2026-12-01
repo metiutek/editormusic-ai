@@ -17,8 +17,12 @@ solo un dizionario di parametri.
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import hashlib
 import json
+import sys
+import threading
 from typing import Callable
 
 import numpy as np
@@ -58,7 +62,9 @@ SAMPLER_DEFAULTS = {
 # la voce che canta (canto.py): le sillabe stanno sulle note, qui il timbro e il motore
 VOICE_DEFAULTS = {"engine": "auto", "language": "it", "low": 48, "high": 67, "gender": 0.0, "brightness": 0.5,
                   "breath": 0.15, "breaths": 0.5, "vibrato": 25.0, "vibrato_rate": 5.5, "vibrato_delay": 0.25,
-                  "portamento": 0.08, "consonants": 1.0, "transpose": 0.0, "voicebank": "", "quality": 10, "gain_db": 0.0}
+                  "portamento": 0.08, "consonants": 1.0, "transpose": 0.0, "voicebank": "", "quality": 10, "gain_db": 0.0,
+                  "timbre": "", "natural": True, "expression": 1.0, "style": "sing", "rap_pitch": 0.0,
+                  "rap_melody": 0.0}
 
 DEFAULTS = {"synth": SYNTH_DEFAULTS, "fm": FM_DEFAULTS, "pluck": PLUCK_DEFAULTS, "drums": DRUM_DEFAULTS,
             "sampler": SAMPLER_DEFAULTS, "voice": VOICE_DEFAULTS}
@@ -115,6 +121,14 @@ PARAM_DOCS = {
         "language": "it, en…", "quality": "diffusion steps of the singing engine (6 fast … 20 best)",
         "low": "lowest comfortable MIDI note (auto melodies stay inside)", "high": "highest comfortable MIDI note",
         "gender": "-1 deeper … +1 lighter (formants)", "brightness": "0 dark … 1 bright",
+        "timbre": "whose voice: empty = the voicebank's own (Chiaki, female), auto = your default voice model, "
+                  "or an Applio (RVC) voice model: a male model makes a real male voice",
+        "natural": "the voicebank's own timing and pitch curves (a real singer's attacks, slides and vibrato) "
+                   "instead of medit's rules",
+        "expression": "how much the singer's own pitch expression shows 0 (flat on the notes) … 1",
+        "style": "sing (on the notes) or rap (spoken intonation, syllables exactly on the beat)",
+        "rap_pitch": "rap: MIDI note of the speaking register (0 = the voice's low note)",
+        "rap_melody": "rap: how much the written notes show 0 (spoken) … 1 (sung)",
         "breath": "breathiness of the tone 0-1", "breaths": "audible breaths before phrases 0-1",
         "vibrato": "vibrato depth in cents on long notes", "vibrato_rate": "Hz",
         "vibrato_delay": "s before the vibrato starts", "portamento": "glide time between notes s",
@@ -169,6 +183,49 @@ def _db(x: float) -> float:
 def _seme(*parti) -> int:
     h = hashlib.blake2b(json.dumps(parti, default=str).encode(), digest_size=8).digest()
     return int.from_bytes(h, "little")
+
+
+# --------------------------------------------------------------------------
+# denormali: i filtri ricorsivi (EQ, delay, filtri) nei silenzi decadono verso zero e restano
+# su numeri subnormali, che la CPU calcola fino a 100 volte piu' lenti. Misurato su una canzone
+# di 2'50": EQ + delay di una traccia con meta' silenzio 22 s invece di 2.6 s, con lo stesso
+# risultato. Col flush-to-zero del thread i subnormali diventano zero (sotto -6000 dB).
+# --------------------------------------------------------------------------
+
+_MCW_DN, _DN_FLUSH = 0x03000000, 0x01000000
+
+
+def _controlfp():
+    """``_controlfp_s`` del runtime C su Windows (FTZ/DAZ per thread), se no None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        f = ctypes.CDLL("ucrtbase")._controlfp_s
+    except (OSError, AttributeError):
+        return None
+    f.argtypes = [ctypes.POINTER(ctypes.c_uint), ctypes.c_uint, ctypes.c_uint]
+    f.restype = ctypes.c_int
+    return f
+
+
+_CONTROLFP = _controlfp()
+
+
+@contextlib.contextmanager
+def senza_denormali():
+    """I subnormali valgono zero nel thread finche' si e' dentro (poi torna com'era).
+    Si usa anche come decoratore. Dove non si sa impostare (fuori da Windows) non fa niente."""
+    f = _CONTROLFP
+    cw = ctypes.c_uint()
+    if f is None or f(ctypes.byref(cw), 0, 0) != 0 or cw.value & _MCW_DN == _DN_FLUSH:
+        yield
+        return
+    prima = cw.value & _MCW_DN
+    f(ctypes.byref(cw), _DN_FLUSH, _MCW_DN)
+    try:
+        yield
+    finally:
+        f(ctypes.byref(cw), prima, _MCW_DN)
 
 
 # --------------------------------------------------------------------------
@@ -627,18 +684,33 @@ def _sampler_note(p: dict, pitch: float, vel: int, n_on: int, sr: int, loader: C
 _NOTE: dict[tuple, np.ndarray] = {}
 _NOTE_BYTES = 0
 _NOTE_MAX = 300_000_000
+_NOTE_LOCK = threading.Lock()   # piu' thread rendono insieme (play, pre-render, analisi)
 
 
 def _nota(chiave: tuple, fai: Callable[[], np.ndarray]) -> np.ndarray:
     global _NOTE_BYTES
-    y = _NOTE.pop(chiave, None)
-    if y is None:
-        y = fai()
+    with _NOTE_LOCK:
+        y = _NOTE.pop(chiave, None)
+        if y is not None:
+            _NOTE[chiave] = y  # in fondo: usata di recente
+            return y
+    y = fai()                  # fuori dal lucchetto: due thread al massimo la calcolano due volte
+    with _NOTE_LOCK:
+        vecchia = _NOTE.pop(chiave, None)
+        if vecchia is not None:
+            _NOTE_BYTES -= vecchia.nbytes
         _NOTE_BYTES += y.nbytes
         while _NOTE and _NOTE_BYTES > _NOTE_MAX:
             _NOTE_BYTES -= _NOTE.pop(next(iter(_NOTE))).nbytes
-    _NOTE[chiave] = y          # in fondo: usata di recente
+        _NOTE[chiave] = y
     return y
+
+
+def clear_cache() -> None:
+    global _NOTE_BYTES
+    with _NOTE_LOCK:
+        _NOTE.clear()
+        _NOTE_BYTES = 0
 
 
 _CODA_MAX_S = 8.0   # la coda piu' lunga di una nota dopo la fine (release, decadimento)
@@ -652,6 +724,7 @@ def _somma(out: np.ndarray, y: np.ndarray, s0: int) -> None:
         out[:, s0 + k:s0 + m] += y[:, k:m]
 
 
+@senza_denormali()
 def render_notes(kind: str, params: dict, notes: list[tuple[int, int, float, int]], length: int, sr: int,
                  loader: Callable | None = None, seed: int = 0, start: int = 0) -> np.ndarray:
     """Suona ``notes`` = [(inizio, durata, altezza, velocity)] in campioni assoluti.

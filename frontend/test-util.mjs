@@ -1,6 +1,6 @@
 // Funzioni pure della UI, senza browser: node test-util.mjs
 import assert from 'node:assert/strict'
-import { barToBeat, beatToBar, clipAt, daVista, fmtPos, fmtTime, isBlack, noteAt, notesFromList, notesToList, parsePitch, pitchName, rangeFor, scalePcs, snap } from './src/util.js'
+import { barToBeat, beatToBar, clipAt, daVista, fmtPos, fmtTime, isBlack, noteAt, notesFromList, notesToList, parsePitch, pitchName, rangeFor, righeKaraoke, rigaAl, scalePcs, snap } from './src/util.js'
 
 assert.equal(pitchName(60), 'C4')
 assert.equal(pitchName(61), 'C#4')
@@ -34,3 +34,35 @@ const v = daVista([{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'ok'
 assert.deepEqual(v.map(m => m.role), ['user', 'tool', 'assistant'])
 
 console.log('util ok')
+
+// comandi "/" della chat
+{
+  const { leggiComando, filtraComandi, aiutoComandi } = await import('./src/util.js')
+  assert.deepEqual(leggiComando('/model opus'), { nome: 'model', args: 'opus' })
+  assert.deepEqual(leggiComando(' /mix:loud '), { nome: 'mix:loud', args: '' })
+  assert.equal(leggiComando('make it /louder'), null)
+  const lista = [{ name: 'clear', source: 'medit', description: 'New conversation' },
+    { name: 'compact', source: 'Claude Code', description: 'Summarize' },
+    { name: 'caveman:compress', source: 'Claude Code', description: '' },
+    { name: 'prompts:riff', source: 'Codex', description: 'Write a riff', hint: '[key]' }]
+  assert.equal(filtraComandi(lista, '/').length, 4)
+  assert.deepEqual(filtraComandi(lista, '/co').map(c => c.name), ['compact', 'caveman:compress'])
+  assert.deepEqual(filtraComandi(lista, '/riff').map(c => c.name), ['prompts:riff'])
+  assert.equal(filtraComandi(lista, '/clear now'), null)   // con gli argomenti il menu si chiude
+  assert.equal(filtraComandi(lista, 'hello'), null)
+  assert.ok(aiutoComandi(lista).includes('Codex\n/prompts:riff [key] — Write a riff'))
+}
+
+// gobbo karaoke: una riga a battuta su 4 righe in 4 battute, "[Verse]" saltato, "11 | ..." fissata alla battuta 11
+{
+  const sez = [{ name: 'verse', bar: 5, bars: 4, lyrics: ['[Verse]', 'passo la notte', 'le luci basse', '', 'ogni parola', 'conto i giorni'].join('\n') },
+    { name: 'hook', bar: 9, bars: 4, lyrics: ['uno', '11 | due | A3:1 B3:1'].join('\n') }]
+  const r = righeKaraoke(sez)
+  assert.deepEqual(r.map(x => [x.bar0, x.bar1, x.text]), [[5, 6, 'passo la notte'], [6, 7, 'le luci basse'], [7, 8, 'ogni parola'],
+    [8, 9, 'conto i giorni'], [9, 11, 'uno'], [11, 13, 'due']])
+  assert.deepEqual(rigaAl(r, 6.5), { i: 1, progress: 0.5 })
+  assert.equal(rigaAl(r, 3).i, -1)
+  assert.equal(rigaAl(r, 3).next, 0)          // prima del testo: si mostra la prima riga che arriva
+  assert.equal(rigaAl(r, 14).next, -1)
+}
+console.log('karaoke ok')

@@ -64,6 +64,7 @@ backend/medit/
                  sopra l'ambiente di Applio (`medit uvr install`); modelli dalle cartelle di UVR installato
   voce.py        Applio/RVC da riga di comando (tutte le opzioni di infer) + la sua interfaccia avviata da medit
   trascrivi.py   audio -> note: YIN per le melodie, attacchi per banda per il beatbox
+  allinea.py     un take fuori tempo sul beat (fix_timing): attacchi delle sillabe, griglia, WSOLA con mappa dei tempi
   store.py       tutte le modifiche + undo/redo + salvataggio atomico + versioni
   progetti.py    le canzoni come file: recenti, rinomina, duplica, sposta, cestino (chat, versioni e _assets
                  viaggiano con la canzone; gli asset la seguono con Store.trasloca)
@@ -71,6 +72,9 @@ backend/medit/
                  che arrivano all'assistente e all'agente MCP in ogni canzone della raccolta
   mcp_server.py  strumenti MCP          api.py  REST/WebSocket + /mcp per la UI
   chat.py llm.py estensioni.py memoria.py conversazioni.py domande.py segnalazioni.py   come in pedit
+  comandi.py     i comandi "/" della chat: quelli di Claude Code passano a `claude -p` cosi' come sono
+                 (l'elenco dall'evento init), i file di comandi di Codex/Gemini/Cursor/Copilot/OpenCode/
+                 Windsurf/medit li espande medit per qualunque motore; /clear /model /effort /help li fa la UI
   cli.py         riga di comando
 frontend/src/    React + Vite: Arrange (timeline), PianoRoll, Inspector, Compose, Mixer, Chat, player.js (WebAudio),
                  Projects (schermata iniziale: recenti, raccolte, cestino)
@@ -89,6 +93,11 @@ Scelte non ovvie:
 - **Cache per traccia** (`render.track_key`: JSON della traccia senza mute/solo/sends + tempo +
   file usati): mute, solo e modifiche ad altre tracce non ricalcolano niente.
 - **Il rumore ha un seme** (per nota, per traccia): il render resta una funzione pura.
+- **Niente denormali** (`synth.senza_denormali`, su `effects.apply` e `synth.render_notes`): nei silenzi EQ, delay e
+  filtri decadono su numeri subnormali, lenti fino a 100 volte (una traccia EQ+delay: 22 s invece di 2.6, mix pronto
+  dopo 40 s invece di 20). Il flush-to-zero del thread li azzera, stesso risultato; solo su Windows (`_controlfp_s`).
+- **Lo stato in chat va per differenze** (`chat.stato_per_chat`): intero la prima volta, poi solo le tracce cambiate;
+  le clip nel riepilogo `normal` sono una riga ciascuna. La chat via API riceve anche `mcp_server.ISTRUZIONI`.
 - **Limiter a picco vero**: rileva su segnale sovracampionato 4x, curva min+media sulla finestra
   di lookahead: niente overs anche dopo l'MP3.
 - **Livelli dei suoni tarati** (`presets._CALIBRAZIONE`, rifatta con `scripts/calibra_suoni.py`):
@@ -102,6 +111,25 @@ Scelte non ovvie:
   restano fuori dal JSON se vuoti (`metadata vuoto_fuori`): le note normali e le chiavi della cache non cambiano.
   Nelle liste di note (`get_notes`, UI) la sillaba e' il quinto elemento. Un motore nuovo va in `canto.MOTORI`;
   `engine="auto"` = DiffSinger se installato, se no la guida; un errore del motore fa cantare la frase alla guida.
+- **DiffSinger canta come in OpenUtau** (`natural`, di default): durate dei fonemi (`dsdur`) e intonazione (`dspitch`)
+  le decide il voicebank, non le regole di medit. medit manda le *parole* alla DiffSinger (ognuna parte dalla vocale
+  sulla nota o da una pausa SP/AP, le consonanti prima stanno nella parola precedente) e le note con le pause.
+  Prima la dizione era a meta' (whisper: 24% delle parole contro 67%). Il worker sceglie la GPU piu' veloce
+  (DirectML prende la scheda 0, sui portatili l'integrata) e la ricorda in `~/.medit/singer.json`.
+- **Il sesso della voce e' il timbro** (`timbre`): Chiaki e' femminile e `gender` di DiffSinger sposta solo le
+  formanti. Con `timbre` = un modello di Applio (`auto` = quello in `singer.json`, se no il primo) il voicebank canta
+  un'ottava sopra se le note stanno sotto il Re4, e RVC (`voce.converti_frase`, un processo Applio sempre caricato)
+  riporta la voce giu' col timbro del modello; `gender` diventa uno spostamento delle formanti. I preset maschili
+  hanno `timbre: auto`.
+- **Rap = parlato a tempo** (`style: rap`, preset `rap voice`): i tempi delle sillabe restano quelli delle note, ma
+  l'intonazione e' da parlato (`canto.intonazione_rap`: registro `rap_pitch`/`low`, frase che scende, tonica che sale,
+  chiusa che cade; `rap_melody` 0-1 riporta le note) e il modello `dspitch` resta spento (canterebbe). L'ottava per
+  RVC si sceglie sulla curva di parlato: la voce finisce nel registro del parlato su cui e' addestrato il modello.
+  **La riproduzione non aspetta mai un motore lento** (`canto.ASINCRONI`, come il Live Rendering di Synthesizer V):
+  dentro `canto.senza_attesa` (chunk e pre-render) una frase non pronta canta con la guida e va in una coda che un
+  thread svuota dal cursore in avanti; a frase pronta l'evento `voice` fa rifare al player i pezzi gia' in coda.
+  I pezzi con la guida non restano in cache. Ogni pezzo calcola solo le frasi che lo toccano, e una frase si calcola
+  una volta anche da piu' thread. Export e analisi aspettano il motore vero.
 - **Riproduzione a pezzi su tracce pronte**: dopo ogni modifica `Session.prerender` calcola in un thread il suono a
   secco intero delle tracce cambiate (`render.prepara`, `_PIENE`); `/api/chunk` ne ritaglia il tratto e applica solo
   effetti e mixer. Identico al render normale (test), che resta il ripiego finche' una traccia non e' pronta.
@@ -109,6 +137,12 @@ Scelte non ovvie:
   pezzi (fino a 12 s, il pre-roll di 3 s pesa meno) e chiede in anticipo quanto serve; se resta indietro salta
   avanti invece di chiedere audio gia' scaduto (prima restava muto per sempre col cursore che andava).
   `frontend/test-player.mjs` lo simula con un server lento.
+  `/api/chunk` ha un lucchetto suo (`Session.play_lock`), non il `render_lock` di analisi, export e `/api/audio`:
+  prima un'analisi di 30 s dava fino a 26 s di silenzio in play. Per questo le cache globali (`render._CACHE`,
+  `_PIENE`, `_TRASPOSTI`, `synth._NOTE`, `audio_io._CACHE`, `effects._IR_CACHE`, `Session._cache`) si toccano
+  solo col loro lucchetto, mai tenuto mentre si calcola. Nel player ogni pezzo ha un timeout (15 s o 4 volte la
+  stima); timeout, rete e 5xx si riprovano saltando avanti (3 di fila fermano il play), un 4xx ferma subito,
+  l'errore di una richiesta superata da una modifica o un seek non conta.
 - **IA lunga fuori dal lucchetto**: `generate_*`, `separate_stems`, `convert_voice` lavorano minuti
   senza bloccare; lo Store prende `self.lock` solo dentro `_edit` per scrivere il risultato. In
   `api.LUNGHE` e `chat.SENZA_LOCK`, e fuori da `batch`.

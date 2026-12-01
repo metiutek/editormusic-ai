@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -88,6 +89,7 @@ def _ffmpeg_decode(p: Path, sr: int | None) -> tuple[np.ndarray, int]:
 
 _CACHE: dict[tuple, np.ndarray] = {}
 _CACHE_MAX_BYTES = 1_500_000_000
+_CACHE_LOCK = threading.Lock()   # riproduzione, pre-render e analisi leggono insieme
 
 
 def load(path: str | Path, sr: int) -> np.ndarray:
@@ -96,8 +98,10 @@ def load(path: str | Path, sr: int) -> np.ndarray:
     if not p.is_file():
         raise AudioError(f"audio file not found: {path}")
     chiave = (str(p.resolve()), p.stat().st_mtime_ns, sr)
-    if chiave in _CACHE:
-        return _CACHE[chiave]
+    with _CACHE_LOCK:
+        x = _CACHE.get(chiave)
+    if x is not None:
+        return x
     try:
         dati, sr0 = sf.read(str(p), dtype="float32", always_2d=False)
         x = _stereo(np.asarray(dati, dtype=np.float32))
@@ -105,10 +109,12 @@ def load(path: str | Path, sr: int) -> np.ndarray:
     except (RuntimeError, sf.LibsndfileError):
         x, _ = _ffmpeg_decode(p, sr)
     x = np.ascontiguousarray(x, dtype=np.float32)
-    peso = sum(v.nbytes for v in _CACHE.values())
-    while _CACHE and peso + x.nbytes > _CACHE_MAX_BYTES:
-        peso -= _CACHE.pop(next(iter(_CACHE))).nbytes
-    _CACHE[chiave] = x
+    with _CACHE_LOCK:
+        _CACHE.pop(chiave, None)
+        peso = sum(v.nbytes for v in _CACHE.values())
+        while _CACHE and peso + x.nbytes > _CACHE_MAX_BYTES:
+            peso -= _CACHE.pop(next(iter(_CACHE))).nbytes
+        _CACHE[chiave] = x
     return x
 
 

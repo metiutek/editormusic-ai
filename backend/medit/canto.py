@@ -25,10 +25,13 @@ L'idea: l'agente scrive *cosa* cantare nel modo piu' corto possibile, medit fa i
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
 import re
+import threading
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -616,6 +619,30 @@ def frasi(eventi: list[Evento], pausa: float = 0.3) -> list[list[Evento]]:
     return out
 
 
+def intonazione_rap(frase: list[Evento], par: dict, tt: np.ndarray) -> np.ndarray:
+    """La curva (MIDI) di una frase detta a tempo invece che cantata: si parte dal registro di parlato
+    della voce (``rap_pitch``, se no ``low``), la frase scende, la sillaba tonica sale, ogni sillaba
+    cala un po' e la chiusa cade. ``rap_melody`` (0-1) dosa quanto seguire le note scritte: 0 parlato,
+    1 cantato. Le sillabe restano dove sono sul beat: il flow lo decidono i tempi delle note."""
+    rif = float(par.get("rap_pitch") or par.get("low", 48))
+    mel = float(np.clip(float(par.get("rap_melody", 0.0)), 0.0, 1.0))
+    centro = float(np.median([e.pitch for e in frase]))
+    vel = float(np.median([e.vel for e in frase]))
+    a, b = frase[0].t0, frase[-1].t1
+    f = rif + 2.0 - 4.0 * np.clip((tt - a) / max(b - a, 0.2), 0.0, 1.0)      # la frase scende
+    for i, e in enumerate(frase):
+        m = (tt >= e.t0 - 0.03) & (tt < e.t1)
+        rel = np.clip((tt[m] - e.t0) / max(e.t1 - e.t0, 0.05), 0.0, 1.0)
+        f[m] += mel * (e.pitch - centro) - 0.8 * rel                      # ogni sillaba cala
+        if "!" in e.expr or (e.vel > vel and "?" not in e.expr):
+            f[m] += 2.5 * np.sin(np.pi * np.clip(rel * 1.3, 0.0, 1.0))      # la tonica sale
+        if "?" in e.expr:
+            f[m] -= 1.0
+        if i == len(frase) - 1:
+            f[m] -= 4.0 * rel ** 1.5                                     # la chiusa cade
+    return _lisci(f, max(1, int(0.03 / FRAME)))
+
+
 def partitura(frase: list[Evento], par: dict, lingua: str = "it", respiro_prima: bool = False) -> dict:
     """Una frase -> partitura fonetica pronta per un motore.
 
@@ -709,6 +736,8 @@ def partitura(frase: list[Evento], par: dict, lingua: str = "it", respiro_prima:
             cents[m] += d * env * np.sin(2 * np.pi * rate * (1 + 0.04 * np.sin(rel * 1.3)) * rel + fase)
     deriva = np.convolve(rng.normal(0, 1, n + 40), np.hanning(40) / np.hanning(40).sum(), mode="same")[20:20 + n]
     f0 = f0 + (cents + 6 * deriva / (np.abs(deriva).max() + 1e-9)) / 100.0
+    if str(par.get("style", "sing")) == "rap":
+        f0 = intonazione_rap(frase, par, tt)
     # energia (dB): velocity della nota, accenti, fine frase che cala
     en = np.full(n, -60.0)
     for e in frase:
@@ -719,7 +748,9 @@ def partitura(frase: list[Evento], par: dict, lingua: str = "it", respiro_prima:
             en[b] += 2.5
     en = np.where(tt > frase[-1].t1 - 0.12, en - np.clip((tt - (frase[-1].t1 - 0.12)) / 0.12, 0, 1) * 8, en)
     return {"t0": t0, "frame": FRAME, "fonemi": fon, "f0": f0, "energia": en, "respiro": respiro_prima,
-            "inizio_voce": frase[0].t0 - t0}
+            "inizio_voce": frase[0].t0 - t0,
+            # le note (altezza MIDI, inizio s, fine s): i modelli di durata e intonazione del voicebank
+            "note": [(int(e.pitch), e.t0 - t0, e.t1 - t0) for e in frase]}
 
 
 # --------------------------------------------------------------------------
@@ -846,16 +877,155 @@ _CACHE: dict[str, np.ndarray] = {}
 _CACHE_MAX = 300_000_000
 ERRORI: list[str] = []      # gli ultimi errori del motore (le frasi cantate dalla guida al loro posto)
 
+# Le frasi si calcolano una volta sola anche con piu' thread (riproduzione, pre-render, export):
+# chi trova una frase gia' in lavorazione aspetta quella invece di rifarla.
+_LOCK = threading.RLock()
+_IN_CORSO: dict[str, threading.Event] = {}
+
 
 def _cache(k: str, fare) -> np.ndarray:
-    v = _CACHE.pop(k, None)
-    if v is None:
-        v = fare()
-        peso = sum(x.nbytes for x in _CACHE.values())
-        while _CACHE and peso + v.nbytes > _CACHE_MAX:
-            peso -= _CACHE.pop(next(iter(_CACHE))).nbytes
-    _CACHE[k] = v
-    return v
+    while True:
+        with _LOCK:
+            v = _CACHE.pop(k, None)
+            if v is not None:
+                _CACHE[k] = v                # in fondo: usata di recente
+                return v
+            ev = _IN_CORSO.get(k)
+            mia = ev is None
+            if mia:
+                ev = _IN_CORSO[k] = threading.Event()
+                _CODA.pop(k, None)           # la fa chi la chiede adesso: in coda non serve piu'
+        if not mia:
+            ev.wait()                        # se chi la faceva e' fallito, si riprova da qui
+            continue
+        try:
+            v = fare()
+            with _LOCK:
+                peso = sum(x.nbytes for x in _CACHE.values())
+                while _CACHE and peso + v.nbytes > _CACHE_MAX:
+                    peso -= _CACHE.pop(next(iter(_CACHE))).nbytes
+                _CACHE[k] = v
+            return v
+        finally:
+            with _LOCK:
+                _IN_CORSO.pop(k, None)
+            ev.set()
+
+
+# --------------------------------------------------------------------------
+# motori lenti in background (come il Live Rendering di Synthesizer V)
+# --------------------------------------------------------------------------
+# Un motore neurale (DiffSinger) ci mette ~1 s per 5 s di canto, 10+ s al primo avvio: la
+# riproduzione non lo aspetta mai. Una frase non ancora pronta suona con la guida, e la frase
+# vera entra in una coda che un thread svuota partendo dal cursore; quando e' pronta, chi
+# ascolta (``AVVISI``) rifa' il pezzo. Export, analisi e test aspettano il motore (``attesa``).
+
+ASINCRONI = {"diffsinger"}
+_MARGINE_S = 1.0           # quanto prima/dopo le note puo' suonare una frase (respiro 0.6 s, coda 0.25 s)
+_CODA: dict[str, tuple[float, float, object]] = {}   # chiave -> (inizio s, fine s, fare)
+_SVEGLIA = threading.Event()
+_TL = threading.local()
+_STATO = {"cursore": 0.0, "thread": None, "fatte": 0}
+AVVISI: list = []           # f(t0, t1, coda_vuota) quando il motore lento ha finito una frase
+
+
+class _Anteprima:
+    def __init__(self, solo_coda: bool = False) -> None:
+        self.mancanti = 0
+        self.solo_coda = solo_coda      # il pre-render: le frasi non pronte vanno in coda e basta
+
+
+@contextlib.contextmanager
+def senza_attesa(cursore: float | None = None, solo_coda: bool = False):
+    """Nel blocco, le frasi dei motori lenti non pronte cantano con la guida e vanno in coda.
+    ``cursore`` (secondi): da dove si sta ascoltando, la coda parte da li'. ``solo_coda``: al
+    posto della guida silenzio (chi chiede butta via il risultato, come il pre-render)."""
+    if cursore is not None:
+        _STATO["cursore"] = float(cursore)
+    prima = getattr(_TL, "anteprima", None)
+    a = _TL.anteprima = _Anteprima(solo_coda)
+    try:
+        yield a
+    finally:
+        _TL.anteprima = prima
+        if prima is not None:
+            prima.mancanti += a.mancanti
+
+
+def mancanti() -> int:
+    """Frasi cantate dalla guida al posto del motore vero, nel blocco ``senza_attesa`` corrente."""
+    a = getattr(_TL, "anteprima", None)
+    return a.mancanti if a is not None else 0
+
+
+def stato_coda() -> dict:
+    with _LOCK:
+        return {"pending": len(_CODA) + len(_IN_CORSO), "done": _STATO["fatte"]}
+
+
+def _accoda(k: str, t0: float, t1: float, fare) -> None:
+    with _LOCK:
+        if k in _CACHE or k in _IN_CORSO:
+            return
+        _CODA[k] = (t0, t1, fare)
+        th = _STATO["thread"]
+        if th is None or not th.is_alive():
+            th = _STATO["thread"] = threading.Thread(target=_lavora, daemon=True, name="medit-voce")
+            th.start()
+    _SVEGLIA.set()
+
+
+def _prossima() -> tuple[str, tuple] | None:
+    with _LOCK:
+        if not _CODA:
+            _SVEGLIA.clear()
+            return None
+        c = _STATO["cursore"]
+        # prima quello che sta per suonare (dal cursore in avanti), poi quello rimasto indietro
+        k = min(_CODA, key=lambda x: (0, _CODA[x][0]) if _CODA[x][1] >= c - 0.5 else (1, -_CODA[x][0]))
+        return k, _CODA.pop(k)
+
+
+def _lavora() -> None:
+    while True:
+        if not _SVEGLIA.wait(30.0):
+            with _LOCK:
+                if not _CODA:                # niente da fare da un po': il thread si chiude
+                    _STATO["thread"] = None
+                    return
+            continue
+        job = _prossima()
+        if job is None:
+            continue
+        k, (t0, t1, fare) = job
+        try:
+            _cache(k, fare)
+        except Exception as exc:  # noqa: BLE001 - la coda non si ferma per una frase
+            ERRORI.append(str(exc))
+            del ERRORI[:-5]
+            continue
+        with _LOCK:
+            _STATO["fatte"] += 1
+            vuota = not _CODA
+        for f in list(AVVISI):
+            with contextlib.suppress(Exception):
+                f(t0, t1, vuota)
+
+
+def attendi_coda(timeout: float = 30.0) -> bool:
+    """Aspetta che la coda dei motori lenti sia vuota (per i test)."""
+    fine = time.monotonic() + timeout
+    while time.monotonic() < fine:
+        with _LOCK:
+            if not _CODA and not _IN_CORSO:
+                return True
+        time.sleep(0.01)
+    return False
+
+
+def svuota_coda() -> None:
+    with _LOCK:
+        _CODA.clear()
 
 
 def motore(par: dict) -> tuple[str, object]:
@@ -878,14 +1048,22 @@ def render_eventi(eventi: list[Evento], par: dict, sr: int, n: int, start: int =
     out = np.zeros(n)
     trasp = float(p.get("transpose", 0.0))
     prec_fine = -1e9
+    anteprima = getattr(_TL, "anteprima", None)
+    lento = anteprima is not None and nome in ASINCRONI
     for fr in frasi(eventi):
         fr = [Evento(e.t0, e.t1, e.pitch + trasp, e.vel, e.lyric, e.expr) for e in fr]
         respiro = float(p.get("breaths", 0.5)) > 0 and fr[0].t0 - prec_fine > 0.6
         prec_fine = fr[-1].t1
-        chiave = hashlib.sha1(json.dumps([nome, sr, lingua, seme, respiro, sorted(p.items()),
-                                          [e.__dict__ for e in fr]], sort_keys=True, default=str).encode()).hexdigest()
+        # fuori dal tratto chiesto: la frase non si calcola (prima si cantava tutta la clip a
+        # ogni pezzo). Il suono va da t0 - 0.6 s (respiro) a t1 + 0.25 s: margine largo.
+        if (fr[0].t0 - _MARGINE_S) * sr >= start + n or (fr[-1].t1 + _MARGINE_S) * sr <= start:
+            continue
 
-        def fare(fr=fr, respiro=respiro):
+        def chiave(motore_nome, fr=fr, respiro=respiro):
+            return hashlib.sha1(json.dumps([motore_nome, sr, lingua, seme, respiro, sorted(p.items()),
+                                            [e.__dict__ for e in fr]], sort_keys=True, default=str).encode()).hexdigest()
+
+        def fare(fr=fr, respiro=respiro, fn=fn):
             # in cache: [inizio in secondi, campioni...]
             pt = partitura(fr, p, lingua, respiro)
             try:
@@ -897,7 +1075,19 @@ def render_eventi(eventi: list[Evento], par: dict, sr: int, n: int, start: int =
                 y = motore_guida(pt, p, sr, seme)
             return np.concatenate([[pt["t0"]], y])
 
-        dati = _cache(chiave, fare)
+        k = chiave(nome)
+        if lento:
+            with _LOCK:
+                dati = _CACHE.get(k)
+            if dati is None:
+                # non ancora pronta: in coda per il motore vero, intanto canta la guida
+                _accoda(k, fr[0].t0, fr[-1].t1, fare)
+                anteprima.mancanti += 1
+                if anteprima.solo_coda:
+                    continue
+                dati = _cache(chiave("guide"), lambda fare=fare: fare(fn=motore_guida))
+        else:
+            dati = _cache(k, fare)
         if dati.size < 2:
             continue
         t_inizio, y = float(dati[0]), dati[1:]

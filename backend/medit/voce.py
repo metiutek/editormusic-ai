@@ -8,10 +8,12 @@ torch dentro medit. Si trova da solo in ``~/Downloads/Applio``, ``~/Applio``,
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import socket
 import subprocess
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -137,6 +139,97 @@ def converti(src: Path, dst: Path, model: str, pitch: int = 0, f0_method: str = 
         coda = (p.stderr or p.stdout or b"").decode("utf-8", "replace")[-600:]
         raise VoceError(f"Applio failed: {coda}")
     return dst
+
+
+# --------------------------------------------------------------------------
+# RVC sempre caricato: il timbro della voce che canta (una frase alla volta)
+# --------------------------------------------------------------------------
+# ``core.py infer`` riparte da zero a ogni chiamata (35-50 s: torch, HuBERT, il modello). Per
+# cantare frase per frase serve un processo che li tenga in memoria: VoiceConverter di Applio
+# ricarica modello e HuBERT solo se cambiano.
+
+_RVC_WORKER = r'''
+import contextlib, json, os, sys
+sys.path.insert(0, os.getcwd())
+with contextlib.redirect_stdout(sys.stderr):      # stdout e' solo per le risposte JSON
+    from rvc.infer.infer import VoiceConverter
+    vc = VoiceConverter()
+print(json.dumps({"ready": True}), flush=True)
+for riga in sys.stdin:
+    if not riga.strip():
+        continue
+    try:
+        j = json.loads(riga)
+        with contextlib.redirect_stdout(sys.stderr):
+            vc.convert_audio(**j)
+        r = {"out": j["audio_output_path"]}
+    except BaseException as exc:
+        r = {"error": type(exc).__name__ + ": " + str(exc)}
+    print(json.dumps(r), flush=True)
+'''
+
+_rvc: dict = {}
+_RVC_LOCK = threading.Lock()
+
+
+def _rvc_processo() -> subprocess.Popen:
+    r = radice()
+    if r is None:
+        raise VoceError(stato()["hint"])
+    p = _rvc.get("p")
+    if p is not None and p.poll() is None:
+        return p
+    p = subprocess.Popen([str(_python(r)), "-c", _RVC_WORKER], cwd=str(r), stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    if not _riga(p):
+        raise VoceError("Applio did not start")
+    _rvc["p"] = p
+    return p
+
+
+def _riga(p: subprocess.Popen) -> str:
+    while True:
+        riga = p.stdout.readline()   # type: ignore[union-attr]
+        if not riga or riga.lstrip().startswith("{"):
+            return riga
+
+
+def converti_frase(src: Path, dst: Path, model: str, pitch: int = 0, formant_shift: float = 0.0,
+                   index_rate: float = 0.6, protect: float = 0.4) -> Path:
+    """Come ``converti`` ma con Applio gia' caricato: per le frasi cantate (decimi di secondo, non minuti).
+    ``formant_shift`` in semitoni: negativo = timbro piu' scuro e adulto, positivo = piu' chiaro."""
+    voci = {m["name"]: m for m in modelli()}
+    if model not in voci:
+        raise VoceError(f"no voice model {model!r}; available: {', '.join(voci) or 'none'}")
+    m = voci[model]
+    job = {"audio_input_path": str(src), "audio_output_path": str(dst), "model_path": m["pth"],
+           "index_path": m["index"], "pitch": int(max(-24, min(24, pitch))), "f0_method": "rmvpe",
+           "index_rate": float(max(0.0, min(1.0, index_rate))), "protect": float(max(0.0, min(0.5, protect))),
+           "export_format": "WAV"}
+    if formant_shift:
+        job.update(formant_shifting=True, formant_qfrency=1.0,
+                   formant_timbre=2 ** (max(-12.0, min(12.0, float(formant_shift))) / 12))
+    with _RVC_LOCK:
+        p = _rvc_processo()
+        p.stdin.write(json.dumps(job) + "\n")   # type: ignore[union-attr]
+        p.stdin.flush()   # type: ignore[union-attr]
+        r = json.loads(_riga(p) or '{"error": "Applio stopped"}')
+    if "error" in r or not Path(dst).is_file():
+        raise VoceError(f"Applio failed: {r.get('error', 'no output')}")
+    return Path(dst)
+
+
+def ferma_rvc() -> None:
+    p = _rvc.pop("p", None)
+    if p is not None:
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
+atexit.register(ferma_rvc)
 
 
 # --------------------------------------------------------------------------

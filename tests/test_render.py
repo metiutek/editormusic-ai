@@ -318,10 +318,143 @@ def test_prepara_a_blocchi_uguale_e_si_ferma_a_meta(store, monkeypatch):
     store.add_chords("Am F C G", bars=4, sound="piano")
     p, sr = store.project, store.project.sample_rate
     assert render.prepara(p, store.base_dir) == 2
+    piene = {t.id: render._PIENE[render._chiave_piena(p, t, sr, store.base_dir)] for t in p.tracks}
+    render.clear_cache()               # se no render_track_dry ritaglierebbe le stesse tracce pronte
     for t in p.tracks:
-        piena = render._PIENE[render._chiave_piena(p, t, sr, store.base_dir)]
+        piena = piene[t.id]
         assert np.abs(piena - render.render_track_dry(p, t, sr, piena.shape[-1], store.base_dir)).max() < 1e-6
     render.clear_cache()
     chiesto = []
     assert render.prepara(p, store.base_dir, stop=lambda: chiesto.append(1) or len(chiesto) > 4) == 0
     assert not render._PIENE
+
+
+def test_prepara_sui_processi_uguale_al_render(store, monkeypatch):
+    # il pre-render in processi a parte (a blocchi lunghi) da' gli stessi campioni del render in
+    # questo processo: la sintesi non tiene piu' il GIL mentre il play chiede i pezzi
+    monkeypatch.setenv("MEDIT_PRERENDER_PROCESSI", "2")
+    monkeypatch.setattr(render, "PROCESSI_BLOCCO_S", 1.5)
+    store.add_drums("pop", bars=4)
+    store.add_chords("Am F C G", bars=4, sound="warm pad")
+    store.add_effect("Chords", "reverb", {"mix": 0.4})
+    store.add_bus("Verb")
+    store.set_send("Drums", "Verb", -10)
+    p, sr = store.project, store.project.sample_rate
+    render.clear_cache()
+    attesi = {t.id: render._dry_tratto(p, t, sr, 0, render._fine_traccia(p, t, sr), store.base_dir)
+              for t in p.tracks if t.kind != "bus"}
+    render.clear_cache()
+    full = render.render(p, store.base_dir)
+    render.clear_cache()
+    try:
+        assert render.prepara(p, store.base_dir, processi=True) == 2
+        assert render._POOL is not None
+        for t in p.tracks:
+            if t.kind != "bus":
+                piena = render._PIENE[render._chiave_piena(p, t, sr, store.base_dir)]
+                assert np.abs(piena - attesi[t.id]).max() < 1e-6
+        # effetti, bus e master sui processi: il mix pronto e' quello dell'export
+        assert render.prepara_stems(p, store.base_dir, processi=True)
+    finally:
+        render._pool_rotto()
+    assert np.abs(render.render(p, store.base_dir) - full).max() < 1e-5
+    a, n = int(2.2 * sr), sr
+    assert np.abs(render.render_window(p, store.base_dir, a, n) - full[:, a:a + n]).max() < 1e-5
+
+
+def test_play_ritaglia_le_tracce_con_effetti(store):
+    # dopo il pre-render delle tracce con effetti (riverbero, bus) un pezzo del play e' un ritaglio
+    # dell'export, senza rifare gli effetti: stesso suono, molto meno lavoro
+    store.add_chords("Am F C G", bars=4, sound="warm pad")
+    store.add_drums("pop", bars=4)
+    store.add_effect("Chords", "reverb", {"mix": 0.4})
+    store.add_bus("Verb")
+    store.set_send("Drums", "Verb", -10)
+    p, sr = store.project, store.project.sample_rate
+    render.clear_cache()
+    full = render.render(p, store.base_dir)
+    render.clear_cache()
+    assert render.prepara(p, store.base_dir) == 2
+    assert render.prepara_stems(p, store.base_dir)
+    chiamate = []
+    vero = render.apply_chain
+    render.apply_chain = lambda *a, **k: chiamate.append(1) or vero(*a, **k)
+    try:
+        a, n = int(3.3 * sr), sr
+        win = render.render_window(p, store.base_dir, a, n)
+    finally:
+        render.apply_chain = vero
+    assert np.abs(win - full[:, a:a + n]).max() < 1e-3
+    assert not chiamate                       # niente effetti: il mix col master e' pronto
+    # una traccia cambiata e non ancora pronta torna al render del tratto, le altre restano ritagli
+    store.set_track("Chords", volume_db=-6)
+    win2 = render.render_window(store.project, store.base_dir, a, n)
+    assert not np.allclose(win2, win)
+
+
+def test_cache_sicure_tra_thread(monkeypatch, tmp_path):
+    # riproduzione, pre-render e analisi rendono insieme: senza lucchetto ``sum(...values())`` e
+    # ``pop(next(iter(...)))`` lanciavano "dictionary changed size during iteration" (misurato)
+    import sys
+    import threading
+
+    import soundfile as sf
+
+    from medit import audio_io
+
+    monkeypatch.setattr(render, "_CACHE_BYTES", 40_000)
+    monkeypatch.setattr(render, "_PIENE_MAX", 40_000)
+    monkeypatch.setattr(synth, "_NOTE_MAX", 40_000)
+    monkeypatch.setattr(audio_io, "_CACHE_MAX_BYTES", 40_000)
+    monkeypatch.setattr(audio_io, "_CACHE", {})
+    monkeypatch.setattr(fx, "_IR_CACHE", {})
+    file = []
+    for i in range(6):
+        file.append(tmp_path / f"f{i}.wav")
+        sf.write(file[-1], np.zeros(1500, np.float32), SR)
+    v = np.zeros(1000, np.float32)
+    errori = []
+
+    def lavoro(i: int) -> None:
+        try:
+            for j in range(1500):
+                render._cache_put(f"{i}-{j % 50}", v)
+                render._cache_get(f"{(i + 1) % 4}-{j % 50}")
+                synth._nota((i, j % 50), lambda: v)
+                if j % 25 == 0:
+                    audio_io.load(file[(i + j) % len(file)], SR)
+                if j % 300 == 0 and i == 0:
+                    render.clear_cache()
+        except Exception as exc:     # noqa: BLE001 - si raccolgono per dirli tutti
+            errori.append(repr(exc))
+
+    prima = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)      # cambi di thread frequenti: la gara si vede
+    try:
+        tt = [threading.Thread(target=lavoro, args=(i,)) for i in range(4)]
+        for t in tt:
+            t.start()
+        for t in tt:
+            t.join()
+    finally:
+        sys.setswitchinterval(prima)
+    assert errori == []
+    assert sum(x.nbytes for x in render._CACHE.values()) <= 40_000
+    assert synth._NOTE_BYTES == sum(x.nbytes for x in synth._NOTE.values()) <= 40_000
+    assert sum(x.nbytes for x in audio_io._CACHE.values()) <= 40_000
+    render.clear_cache()
+
+
+@pytest.mark.skipif(synth._CONTROLFP is None, reason="flush-to-zero impostabile solo su Windows")
+def test_i_silenzi_non_lasciano_denormali():
+    # un filtro ricorsivo che decade nel silenzio finiva su numeri subnormali, lenti fino a 100
+    # volte: dentro gli effetti e i motori valgono zero, fuori tutto torna com'era
+    piccolo = np.float64(1e-310)
+    with synth.senza_denormali():
+        assert piccolo * 1.0 == 0.0
+    assert piccolo * 1.0 == piccolo
+    x = np.zeros((2, SR * 2))
+    x[:, :200] = np.random.default_rng(1).uniform(-1, 1, (2, 200))
+    y = fx.apply("eq", x, SR, {"low_cut": 150.0, "mid_gain": -3.0}, {"bpm": 120, "sr": SR, "seed": 0, "t0": 0})
+    sub = (np.abs(y) < np.finfo(np.float64).tiny) & (y != 0)
+    assert not sub.any()

@@ -22,6 +22,10 @@ def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIT_HOME_CLAUDE", str(tmp_path / "claude_home"))
     monkeypatch.setenv("MEDIT_CLAUDE_JSON", str(tmp_path / "claude.json"))
     monkeypatch.setenv("MEDIT_CLAUDE_DESKTOP", str(tmp_path / "claude_desktop.json"))
+    # comandi "/" degli altri agenti (Codex, Gemini, Cursor...) e Claude Code: mai quelli veri
+    monkeypatch.setenv("MEDIT_HOME_UTENTE", str(tmp_path / "user_home"))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setenv("MEDIT_CLAUDE", str(tmp_path / "no_claude.exe"))
     # IA: ComfyUI "spento", niente Applio, Demucs, UVR o ACE-Step veri, niente chiavi dell'utente
     monkeypatch.setenv("MEDIT_COMFY_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("MEDIT_APPLIO", str(tmp_path / "no_applio"))
