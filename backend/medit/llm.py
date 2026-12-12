@@ -31,6 +31,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from .estensioni import GUIDA_MUSICA
+
 # --------------------------------------------------------------------------
 # catalogo
 # --------------------------------------------------------------------------
@@ -591,7 +593,7 @@ preferenza che vale oltre questo documento, salvala con mcp__medit__remember.
 
 Se l'utente indica tracce, clip o battute, i riferimenti arrivano nel testo; le immagini
 allegate sono file che puoi aprire con Read. Scrivi sempre nella lingua in cui ti scrive l'utente
-(l'interfaccia e' in inglese), breve."""
+(l'interfaccia e' in inglese), breve.""" + "\n\n" + GUIDA_MUSICA
 
 
 _NOTA_ACCESSO = {

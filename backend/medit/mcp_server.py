@@ -35,6 +35,7 @@ from . import analyze as analyze_mod
 from . import domande as domande_mod
 from . import effects as fx
 from .store import EditError, Store
+from .estensioni import GUIDA_MUSICA
 
 ISTRUZIONI = """\
 Editor musicale (DAW) non distruttivo: tracce MIDI con strumenti interni (synth,
@@ -150,7 +151,7 @@ solo se l'utente lo chiede. Se l'utente vuole sentire o correggere a mano,
 open_ui apre l'editor sulla stessa canzone (li' c'e' il play). Quando qualcosa
 non va (errore, strumento scomodo, funzione che manca) annotalo con
 report_issue e prosegui.
-"""
+""" + "\n" + GUIDA_MUSICA
 
 mcp = MCPServer(name="medit", version=__version__, instructions=ISTRUZIONI)
 
@@ -711,7 +712,8 @@ def add_arpeggio(progression: str, track: str | None = None, bar: float = 1, pat
                  octaves: int = 1, octave: int = 4, bars: float | None = None, beats_per_chord: float | None = None,
                  velocity: int = 85, gate: float = 0.8, sound: str | None = None, name: str | None = None,
                  project: str | None = None) -> dict:
-    """Arpeggiate the chords. pattern: up, down, updown, random, chord_tones_octave, alberti; rate in beats
+    """Arpeggiate the chords. Patterns include up, down, updown, random, chord_tones_octave, alberti,
+    pedal (alternate the lowest voice with ascending upper notes). Rate in beats
     (0.25 = 16ths); gate = note length fraction. track omitted = a new "Arp" track."""
     return _store(project).add_arpeggio(progression, track, bar, pattern, rate, octaves, octave, bars,
                                         beats_per_chord, velocity, gate, sound, name)
@@ -923,10 +925,12 @@ async def preview(view: str = "arrangement", clip: str | None = None, track: str
 
 @_strumento()
 async def analyze_mix(track: str | None = None, start_bar: float | None = None, end_bar: float | None = None,
-                      project: str | None = None) -> dict:
+                      project: str | None = None, by_bar: bool = False) -> dict:
     """MEASURE the mix (or one track, post-fader): integrated LUFS, true peak, peak, RMS, crest, loudness
-    range, energy per band (sub, bass, low_mid, mid, high_mid, air in dB vs total), stereo correlation."""
-    return await _off(_store(project).analyze, track, start_bar, end_bar)
+    range, energy per band (sub, bass, low_mid, mid, high_mid, air in dB vs total), stereo correlation.
+    by_bar adds up to 64 bars from start_bar through end_bar inclusive, with RMS, sample peak,
+    low energy share and mono loss. Use whole bar numbers and page with start_bar."""
+    return await _off(_store(project).analyze, track, start_bar, end_bar, by_bar)
 
 
 @_strumento()

@@ -77,6 +77,11 @@ def _nome_plugin(radice: Path) -> str:
         return radice.name
 
 
+_INTEGRATE = Path(__file__).parent / "skills"
+# Il prompt predefinito proviene solo dal pacchetto, anche senza estensioni locali.
+GUIDA_MUSICA = _frontmatter((_INTEGRATE / "medit-music" / "SKILL.md").read_text(encoding="utf-8"))[1]
+
+
 def _cartelle_plugin(base: Path, profondita: int = 4, nome: str = "skills") -> list[Path]:
     """Le cartelle ``skills`` (o ``commands``) dei plugin, senza cestino ne' copie per altri editor."""
     out = []
@@ -97,6 +102,7 @@ def _cartelle_skill(progetto: str | None) -> list[tuple[str, Path]]:
     if progetto:
         out.append(("project", Path(progetto).parent / ".claude" / "skills"))
     out.append(("medit", _medit() / "skills"))
+    out.append(("built-in", _INTEGRATE))
     out.append(("user", _home() / "skills"))
     # quelle sincronizzate dall'account Claude: skills/synced/<account>/<skill>
     for d in sorted((_home() / "skills" / "synced").glob("*")):
@@ -131,7 +137,8 @@ def skill(progetto: str | None = None) -> list[dict]:
 
 def indice_skill(progetto: str | None = None) -> str:
     """L'elenco per il contesto del modello, o "" se non ce ne sono."""
-    voci = skill(progetto)
+    # Le istruzioni integrate sono già nel prompt di sistema.
+    voci = [s for s in skill(progetto) if s["origin"] != "built-in"]
     if not voci:
         return ""
     righe = [f"- {s['name']}: {s['description']}" for s in voci]

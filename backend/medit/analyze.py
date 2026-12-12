@@ -102,24 +102,42 @@ def true_peak_db(x: np.ndarray) -> float:
 
 
 def spectrum_balance(x: np.ndarray, sr: int) -> dict:
-    """Energia per banda, in dB relativi all'energia totale (Welch su mono)."""
-    m = np.asarray(x, dtype=np.float64).mean(axis=0)
-    if len(m) < 4096:
-        return {b[0]: -60.0 for b in BANDS}
-    nfft = 8192
+    """Somma le potenze dei canali per non cancellare il segnale laterale."""
+    m = np.atleast_2d(x)
+    n = m.shape[-1]
+    if n < 4:
+        return {b[0]: -120.0 for b in BANDS}
+    nfft = min(8192, n)
     hop = nfft // 2
     win = np.hanning(nfft)
-    k = (len(m) - nfft) // hop + 1
+    k = (n - nfft) // hop + 1
     if k > 400:   # bastano 400 finestre sparse sulla canzone
-        idx = np.linspace(0, len(m) - nfft, 400).astype(int)
+        idx = np.linspace(0, n - nfft, 400).astype(int)
     else:
-        idx = np.arange(k) * hop
+        idx = np.linspace(0, n - nfft, 1 + (n - nfft + hop - 1) // hop).astype(int)
     spec = np.zeros(nfft // 2 + 1)
     for i in idx:
-        spec += np.abs(np.fft.rfft(m[i:i + nfft] * win)) ** 2
+        spec += (np.abs(np.fft.rfft(m[:, i:i + nfft] * win)) ** 2).sum(axis=0)
     f = np.fft.rfftfreq(nfft, 1 / sr)
     tot = spec[(f >= 20) & (f <= 20000)].sum() + 1e-20
     return {nome: round(float(10 * np.log10(spec[(f >= lo) & (f < hi)].sum() / tot + 1e-12)), 2) for nome, lo, hi in BANDS}
+
+
+def profilo_battuta(x: np.ndarray, sr: int) -> dict:
+    """Perdita in mono rispetto alla potenza media dei due canali."""
+    x = np.asarray(x, dtype=np.float64)
+    picco = float(np.abs(x).max())
+    if picco < 1e-9:
+        return {"silent": True}
+    potenza = float(np.mean(x ** 2))
+    mono = float(np.mean(x.mean(axis=0) ** 2))
+    bande = spectrum_balance(x, sr)
+    bassi = sum(10 ** (bande[b] / 10) for b in ("sub", "bass"))
+    return {"rms_db": round(10 * np.log10(potenza).item(), 2),
+            "peak_db": round(20 * np.log10(picco).item(), 2),
+            "low_share_pct": round(min(100., 100 * bassi), 1),
+            "mono_loss_db": round(-10 * np.log10(max(1e-12, mono / potenza)).item(), 2),
+            "correlation": stereo(x)["correlation"]}
 
 
 def stereo(x: np.ndarray) -> dict:

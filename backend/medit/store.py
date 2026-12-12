@@ -1302,19 +1302,18 @@ class Store:
             prog = theory.parse_progression(progression, self.project.key, self.project.mode, self.bpb, beats_per_chord)
         except theory.TheoryError as exc:
             raise EditError(str(exc)) from exc
-        if bars:
+        if bars is not None:
             totale = self._bars(bars)
-            giro = sum(d for _, d in prog)
             out, t = [], 0.0
             while t < totale - 1e-9:
                 for sym, d in prog:
                     if t >= totale - 1e-9:
                         break
+                    if len(out) >= 100_000:
+                        raise EditError("too many chord changes, shorten the progression")
                     dd = min(d, totale - t)
                     out.append((sym, dd))
                     t += dd
-                if giro <= 0:
-                    break
             prog = out
         return prog
 
@@ -1830,9 +1829,18 @@ class Store:
         b = self._beat(end_bar + 1) if end_bar else None
         return render.render(self.project, self.base_dir, start_beat=a, end_beat=b, master=master)
 
-    def analyze(self, track: str | None = None, start_bar: float | None = None, end_bar: float | None = None) -> dict:
+    def analyze(self, track: str | None = None, start_bar: float | None = None, end_bar: float | None = None,
+                by_bar: bool = False) -> dict:
         """Numeri del mix (o di una traccia sola, post-fader): LUFS, picchi, bande, stereo."""
         sr = self.project.sample_rate
+        if by_bar:
+            if any(b is not None and (not float(b).is_integer() or b < 1) for b in (start_bar, end_bar)):
+                raise EditError("by_bar requires whole bar numbers starting at 1")
+            prima = int(start_bar or 1)
+            ultima = math.ceil(render.song_beats(self.project) / self.bpb)
+            if end_bar is not None and end_bar < prima:
+                raise EditError("end_bar must be >= start_bar")
+            ultima = min(ultima, int(end_bar or ultima))
         if track:
             t = self._track(track)
             stems, n = render.render_stems(self.project, self.base_dir)
@@ -1843,8 +1851,23 @@ class Store:
                 a = render.beat_sample(self.project, self._beat(start_bar or 1), sr)
                 b = render.beat_sample(self.project, self._beat(end_bar + 1), sr) if end_bar else x.shape[-1]
                 x = x[:, a:b]
-            return {"track": t.name, **analyze.stats(x, sr)}
-        return analyze.stats(self.render(start_bar, end_bar), sr)
+        else:
+            x = self.render(start_bar, end_bar)
+        out = analyze.stats(x, sr)
+        if track:
+            out["track"] = t.name
+        if by_bar:
+            origine = render.beat_sample(self.project, self._beat(prima), sr)
+            out["bars"] = []
+            a = 0
+            for bar in range(prima, min(ultima + 1, prima + 64)):
+                b = render.beat_sample(self.project, self._beat(bar + 1), sr) - origine
+                if a < x.shape[-1]:
+                    out["bars"].append({"bar": bar, **analyze.profilo_battuta(x[:, a:b], sr)})
+                a = b
+            if ultima >= prima + 64:
+                out["next_bar"] = prima + 64
+        return out
 
     def effect_view(self, target: str, index: int) -> dict:
         """Cosa fa l'effetto ``index`` della catena di ``target`` (traccia, bus o ``"master"``):

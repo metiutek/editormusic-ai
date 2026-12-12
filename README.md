@@ -117,6 +117,8 @@ project_create(bpm, key) → structure → add_drums / add_chords / add_bassline
   → review_song → balance_mix / auto_master → export_audio
 ```
 
+The built-in `medit-music` skill guides MCP and chat models through writing motifs, arranging parts and checking the rendered audio without listening. Try “Compare the last two bars of the verse with the first two of the chorus.” `analyze_mix(by_bar=true)` reports RMS, sample peaks, low-frequency energy share, stereo correlation and mono loss for up to 64 bars per page. Silent bars are marked separately. Use `start_bar` and `end_bar` for an inclusive range.
+
 ## Features
 
 | | |

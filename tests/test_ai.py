@@ -347,13 +347,15 @@ def test_api_attach_and_applio(tmp_path, monkeypatch):
 
     from medit import api
 
+    # Un'istanza già aperta sul PC risponde anche se la cartella di test è vuota.
+    monkeypatch.setattr(voce, "porta_aperta", lambda port: False)
     c = TestClient(api.app)
     c.post("/api/project/create", json={"name": "t", "path": str(tmp_path / "s.json")})
     r = c.post("/api/chat/allega", files=[("files", ("lyrics.txt", b"la la", "text/plain"))])
     assert r.status_code == 200 and Path(r.json()["files"][0]["path"]).read_bytes() == b"la la"
     r = c.post("/api/chat/allega", files=[("files", ("virus.exe", b"x", "application/octet-stream"))])
     assert r.status_code == 400
-    assert c.get("/api/applio").json()["running"] in (True, False)
+    assert c.get("/api/applio").json()["running"] is False
     r = c.post("/api/applio/start")
     assert r.status_code == 400   # Applio non c'e' (MEDIT_APPLIO punta al vuoto)
 

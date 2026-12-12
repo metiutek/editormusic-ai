@@ -12,6 +12,7 @@ in una clip.
 
 from __future__ import annotations
 
+import math
 import random
 import re
 from typing import Any
@@ -263,7 +264,17 @@ def parse_progression(text: str, key: str = "C", mode: str = "major",
 
     Restituisce [(simbolo, durata in beat), ...].
     """
-    bar = default_beats or beats_per_bar
+    bar = beats_per_bar if default_beats is None else default_beats
+
+    def durata(valore):
+        try:
+            d = float(valore)
+        except ValueError as exc:
+            raise TheoryError("invalid chord duration") from exc
+        if not math.isfinite(d) or not 1 / 960 <= d <= 32000:
+            raise TheoryError("chord duration must be between 1/960 and 32000 beats")
+        return d
+
     text = str(text).strip()
     if not text:
         raise TheoryError("empty progression")
@@ -281,19 +292,24 @@ def parse_progression(text: str, key: str = "C", mode: str = "major",
     out: list[tuple[str, float]] = []
     prec = None
     if "|" in text:
-        for misura in [m for m in text.split("|") if m.strip()]:
+        misure = [m for m in text.split("|") if m.strip()]
+        if not misure:
+            raise TheoryError("empty progression")
+        for misura in misure:
             toks = misura.split()
             for tok in toks:
                 nome, _, dur = tok.partition(":")
                 prec = risolvi(nome, prec)
-                out.append((prec, float(dur) if dur else beats_per_bar / len(toks)))
+                out.append((prec, durata(dur or beats_per_bar / len(toks))))
         return out
     for tok in re.split(r"[\s,]+", text):
         if not tok:
             continue
         nome, _, dur = tok.partition(":")
         prec = risolvi(nome, prec)
-        out.append((prec, float(dur) if dur else bar))
+        out.append((prec, durata(dur or bar)))
+    if not out:
+        raise TheoryError("empty progression")
     return out
 
 
@@ -401,8 +417,11 @@ def chords_notes(prog: list[tuple[str, float]], style: str = "block", center: in
                         continue
                     voci = v if giu else list(reversed(v))
                     for k, p in enumerate(voci):
-                        out.append(_n(p, t + b + pos + k * 0.012, 0.9 - k * 0.012,
-                                      (velocity if giu else velocity - 22) - k * 2))
+                        # Smorza le corde al cambio di accordo, anche nei giri rapidi.
+                        attacco = b + pos + k * 0.012
+                        if dur - attacco >= 0.01:
+                            out.append(_n(p, t + attacco, min(0.9 - k * 0.012, dur - attacco),
+                                          (velocity if giu else velocity - 22) - k * 2))
         elif style == "stabs":
             for b in range(0, int(dur + 0.999), 4):
                 colpi([b + 0.0, b + 1.5], 0.25)
@@ -436,8 +455,11 @@ def bass_notes(prog: list[tuple[str, float]], style: str = "root", octave: int =
     for i, (sym, dur) in enumerate(prog):
         r = chord_bass(sym, octave)
         c = parse_chord(sym)
-        quinta = r + 7 if 7 in c["intervals"] or 6 in c["intervals"] else r + 7
-        terza = r + c["intervals"][1] if len(c["intervals"]) > 1 else r + 4
+        # Nei rivolti calcola le altre voci rispetto alla fondamentale reale.
+        intervalli = sorted({(c["root"] + p - c["bass"]) % 12 for p in c["intervals"]} - {0})
+        terza = r + intervalli[0]
+        quinta = r + min(intervalli, key=lambda x: abs(x - 7))
+        inizio = len(out)
         nxt = chord_bass(prog[(i + 1) % len(prog)][0], octave)
         if style == "root":
             out.append(_n(r, t, dur - 0.05, velocity))
@@ -471,19 +493,30 @@ def bass_notes(prog: list[tuple[str, float]], style: str = "root", octave: int =
             passi = [r, quinta, r + 12, quinta]
             for k in range(int(dur * 2 + 0.999)):
                 out.append(_n(passi[k % 4], t + k * 0.5, 0.45, velocity - (k % 2) * 10))
+        # Un levare può cadere già sul cambio, ad esempio dopo mezzo beat.
+        fine = round(t + dur, 4)
+        while len(out) > inizio and out[-1]["start"] >= fine:
+            out.pop()
+        for j in range(inizio, len(out)):
+            nota = out[j]
+            nota["length"] = min(nota["length"], round(fine - nota["start"], 4))
         t += dur
-    return [n for n in out if n["start"] < t]
+    return out
 
 
 # --------------------------------------------------------------------------
 # generatori: arpeggi
 # --------------------------------------------------------------------------
 
-ARP_PATTERNS = ("up", "down", "updown", "random", "chord_tones_octave", "alberti")
+ARP_PATTERNS = ("up", "down", "updown", "random", "chord_tones_octave", "alberti", "pedal")
 
 
 def arp_notes(prog: list[tuple[str, float]], pattern: str = "up", rate: float = 0.25, octaves: int = 1,
               center: int = 64, velocity: int = 85, gate: float = 0.8, seed: int = 0) -> list[dict]:
+    if not math.isfinite(rate) or rate <= 0 or not math.isfinite(gate) or gate <= 0:
+        raise TheoryError("arpeggio rate and gate must be finite and positive")
+    if not 1 <= octaves <= 11 or sum(d for _, d in prog) / rate > 100_000:
+        raise TheoryError("use 1–11 octaves and at most 100000 arpeggio steps")
     if pattern not in ARP_PATTERNS:
         raise TheoryError(f"unknown arpeggio pattern {pattern!r}; available: {', '.join(ARP_PATTERNS)}")
     rnd = random.Random(seed)
@@ -498,6 +531,9 @@ def arp_notes(prog: list[tuple[str, float]], pattern: str = "up", rate: float = 
             seq = list(reversed(pool))
         elif pattern == "updown":
             seq = pool + list(reversed(pool))[1:-1] if len(pool) > 2 else pool
+        elif pattern == "pedal":
+            # Alterna il basso del voicing alle voci superiori.
+            seq = [nota for alta in pool[1:] for nota in (pool[0], alta)] or pool
         elif pattern == "alberti" and len(v) >= 3:
             seq = [v[0], v[2], v[1], v[2]]
         elif pattern == "chord_tones_octave":

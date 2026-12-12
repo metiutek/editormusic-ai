@@ -117,6 +117,8 @@ project_create(bpm, key) → structure → add_drums / add_chords / add_bassline
   → review_song → balance_mix / auto_master → export_audio
 ```
 
+La skill integrata `medit-music` guida i modelli MCP e della chat nella scrittura dei motivi, nell'arrangiamento e nella verifica del render senza ascolto diretto. Prova “Confronta le ultime due battute della strofa con le prime due del ritornello”. `analyze_mix(by_bar=true)` indica RMS, picchi dei campioni, quota di energia sulle basse, correlazione stereo e perdita in mono per un massimo di 64 battute per pagina. Le battute silenziose sono segnalate a parte. Usa `start_bar` ed `end_bar` per scegliere l'intervallo, estremi inclusi.
+
 ## Funzioni
 
 | | |

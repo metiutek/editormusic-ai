@@ -442,6 +442,9 @@ def _fm_note(p: dict, pitch: float, vel: int, n_on: int, sr: int, seed: int) -> 
 
 def _ks(f: float, n: int, n_on: int, sr: int, p: dict, vel: int, rng: np.random.Generator) -> np.ndarray:
     """Karplus-Strong a blocchi lunghi un periodo: ogni blocco dipende solo dal precedente."""
+    # Sopra Nyquist il ritardo frazionario diventerebbe negativo e instabile.
+    if f >= sr / 2:
+        return np.zeros(n)
     periodo = sr / f
     N = max(2, int(periodo))
     w = periodo - N
@@ -456,7 +459,7 @@ def _ks(f: float, n: int, n_on: int, sr: int, p: dict, vel: int, rng: np.random.
         burst = burst - np.concatenate([np.zeros(k), burst[:-k]])
     burst -= burst.mean()
     x = np.zeros(n)
-    x[:N] = burst
+    x[:N] = burst[:n]
     T60 = max(0.05, p["decay"] * (1 - 0.85 * p["mute"]))
     g_on = 10 ** (-3.0 / (f * T60))
     g_off = 10 ** (-3.0 / (f * max(0.01, p["release"])))
@@ -773,7 +776,8 @@ def render_notes(kind: str, params: dict, notes: list[tuple[int, int, float, int
             chiave = (voce, vq)
             if chiave not in cache:
                 cache[chiave] = drum_voice(voce, vel, p, sr, _seme(seed, voce, vq))
-            y = cache[chiave] * _vel_gain(vq * 8 + 4, p["velocity_sens"]) * _db(p["gain_db"]) * 0.8
+            # Il timbro è condiviso per fascia, la dinamica segue ogni singolo colpo.
+            y = cache[chiave] * _vel_gain(vel, p["velocity_sens"]) * _db(p["gain_db"]) * 0.8
             gl, gr = _pan_gains(pan * p["pan_spread"] / 0.3 if p["pan_spread"] else 0.0)
             y = y * np.array([[gl], [gr]])
             if int(pitch) in _HAT_CHOKE:
