@@ -235,3 +235,20 @@ def test_la_voce_si_sceglie_dai_modelli_di_applio(client, monkeypatch):
     assert v["engine"]["choices"][0] == "auto" and "guide" in v["engine"]["choices"]
     assert "saw" not in v["language"]["choices"]
     assert client.get("/api/state").json()["instruments"]["synth"]["osc1"]["choices"][0] == "saw"
+
+
+def test_browse_disco_illeggibile(client, tmp_path, monkeypatch):
+    """Un'unita' con file system sconosciuto (WinError 1005) non deve rompere il file browser."""
+    import pathlib
+
+    vero = pathlib.Path.exists
+
+    def exists(self, *a, **k):
+        if len(str(self)) <= 3 and str(self).endswith(":\\"):
+            raise OSError(1005, "The volume does not contain a recognized file system")
+        return vero(self, *a, **k)
+
+    monkeypatch.setattr(pathlib.Path, "exists", exists)
+    r = client.get(f"/api/browse?path={tmp_path}")
+    assert r.status_code == 200
+    assert r.json()["roots"]
