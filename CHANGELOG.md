@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **File browser su Windows con un disco illeggibile**: un'unita' con un file system che Windows non
+  riconosce (WinError 1005) faceva rispondere 500 a `/api/browse` fino a Python 3.13; ora si salta.
 - **Progetti e raccolte** (come in vedit): schermata iniziale con le canzoni recenti e le raccolte;
   una raccolta e' una cartella di canzoni (album, EP, artista, cliente) con descrizione e memoria comuni
   che l'assistente e l'agente MCP ricevono in ogni sua canzone (`remember` con `scope="collection"`,
