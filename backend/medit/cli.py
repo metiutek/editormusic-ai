@@ -196,6 +196,15 @@ def cmd_doctor(a) -> None:
         print(f"{'ok ' if ok else '-- '} {nome:18} {val}")
 
 
+def cmd_update(a) -> None:
+    from . import aggiorna
+
+    if aggiorna.aggiorna():
+        print("updated: if the editor is open, close it and run medit ui again")
+    else:
+        print("already up to date")
+
+
 def cmd_ui(a) -> None:
     from . import api
 
@@ -321,6 +330,9 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_ai)
     s = sub.add_parser("doctor", help="check what is installed")
     s.set_defaults(fn=cmd_doctor)
+
+    s = sub.add_parser("update", aliases=["upgrade"], help="update medit to the latest version (repo copy)")
+    s.set_defaults(fn=cmd_update)
 
     a = ap.parse_args(argv)
     try:

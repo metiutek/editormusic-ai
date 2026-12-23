@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`medit update`** (o `medit upgrade`): con l'installazione dalla repo scarica le novita' e ricompila
+  l'interfaccia solo se serve. Con quella da PyPI dice il comando da lanciare.
 - **File browser su Windows con un disco illeggibile**: un'unita' con un file system che Windows non
   riconosce (WinError 1005) faceva rispondere 500 a `/api/browse` fino a Python 3.13; ora si salta.
 - **Progetti e raccolte** (come in vedit): schermata iniziale con le canzoni recenti e le raccolte;
