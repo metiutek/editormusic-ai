@@ -10,8 +10,8 @@ import Icon from './Icons.jsx'
 import { SectionInspector } from './Inspector.jsx'
 import { ClipPanel, MasterKnobs, SoundPanel, TrackPanel } from './Panels.jsx'
 import Mixer from './Mixer.jsx'
-import { Recorder } from './recorder.js'
-import { rigaAl, righeKaraoke, titleCase } from './util.js'
+import { Recorder, LIVELLO_OBIETTIVO_DB, GUADAGNO_MIN_DB, GUADAGNO_MAX_DB } from './recorder.js'
+import { clamp, parolaAl, rigaAl, righeGuida, righeKaraoke, titleCase } from './util.js'
 
 // ---------------------------------------------------------------- nomi e colori
 
@@ -283,7 +283,16 @@ function InputRow({ track, recorder, rec, countdown, armed, onArm, onRecord, pro
     try { await r.calibrate() } catch (e) { setErr(e.message) }
     setBusy(''); aggiorna()
   }
+  // livello: si canta la parte piu' forte per qualche secondo, il guadagno si regola da solo
+  const livello = async () => {
+    setErr(''); setBusy('level')
+    try {
+      await r.calibrateLevel(4, resto => setBusy(`level:${Math.ceil(resto)}`))
+    } catch (e) { setErr(e.name === 'NotAllowedError' ? 'Microphone blocked: allow it in the browser' : e.message || e.name) }
+    setBusy(''); aggiorna()
+  }
   const recording = rec === 'rec' || rec === 'count'
+  const gDb = r.gainDb
   return (
     <div className="input-row">
       <button className={'arm' + (armed ? ' on' : '')} title="Arm: the transport Rec records onto this track" onClick={onArm}>R</button>
@@ -292,7 +301,15 @@ function InputRow({ track, recorder, rec, countdown, armed, onArm, onRecord, pro
         <option value="">Default input</option>
         {devs.filter(d => d.id && d.id !== 'default').map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
       </select>
-      <div className={'in-meter' + (r.isOpen ? '' : ' idle')} title="Input level · red = clipping: move away or lower the input gain"><i ref={bar} /><b ref={clip} /></div>
+      <div className={'in-meter' + (r.isOpen ? '' : ' idle')} title={`Input level · the mark is the target (${LIVELLO_OBIETTIVO_DB} dB) · red = clipping: move away or lower the input gain`}>
+        <i ref={bar} /><u style={{ left: `${(1 + LIVELLO_OBIETTIVO_DB / 60) * 100}%` }} /><b ref={clip} /></div>
+      <input type="range" className="in-gain" min={GUADAGNO_MIN_DB} max={GUADAGNO_MAX_DB} step={0.5} value={Math.round(gDb * 2) / 2}
+        disabled={!!busy || recording} title="Input gain (double-click: 0 dB)" onDoubleClick={() => { r.setGainDb(0); aggiorna() }}
+        onChange={e => { r.setGainDb(Number(e.target.value)); aggiorna() }} />
+      <span className="hint in-gain-db">{gDb >= 0 ? '+' : ''}{gDb.toFixed(1)} dB</span>
+      <button disabled={!!busy || recording} onClick={livello} className={busy.startsWith('level') ? 'on' : ''}
+        title="Set the input level: sing (or play) the loudest part for 4 seconds, the gain adjusts so the peaks sit at the mark">
+        {busy.startsWith('level') ? `Sing loud… ${busy.split(':')[1] || ''}` : 'Set level'}</button>
       <button className={r.isOpen ? 'on' : ''} onClick={apri} title="Open the microphone to see the level and hear yourself">{r.isOpen ? 'Input on' : 'Input off'}</button>
       <span className="sep" />
       <button className={'mon' + (r.monitor.on ? ' on' : '')} title="Monitoring: hear yourself while you sing. Use headphones, or it will feed back."
@@ -306,7 +323,7 @@ function InputRow({ track, recorder, rec, countdown, armed, onArm, onRecord, pro
       <span className="sep" />
       <button disabled={!!busy || recording} onClick={calibra}
         title="Measure the latency: speakers on (no headphones), quiet room. Takes then land exactly on the beat.">
-        {busy ? 'Listening…' : 'Calibrate'}</button>
+        {busy === 'calibrating' ? 'Listening…' : 'Latency'}</button>
       <span className="hint" title={r.calibrated !== null ? 'Measured latency' : 'Estimated latency (calibrate to measure it)'}>
         {Math.round(r.latency() * 1000)} ms{r.calibrated !== null ? '' : ' est.'}</span>
       {r.calibrated !== null && <button className="link" onClick={() => { r.resetCalibration(); aggiorna() }}>reset</button>}
@@ -320,28 +337,84 @@ function InputRow({ track, recorder, rec, countdown, armed, onArm, onRecord, pro
 }
 
 // gobbo karaoke: la riga che si sta dicendo, grande, che si colora a tempo; sotto la prossima.
-// Le righe delle sezioni stanno sulle battute (righeKaraoke); il colore avanza a ogni frame
-// senza ridisegnare React (una variabile CSS), la riga cambia solo quando cambia.
-function LyricsPane({ project, player, rec, countdown }) {
+// Con la traccia guida (lyrics_guide: ogni sillaba su una nota) si accende parola per parola;
+// se no le righe delle sezioni stanno sulle battute (righeKaraoke). Il colore avanza a ogni frame
+// senza ridisegnare React (una variabile CSS), si ridisegna solo quando cambia riga o parola.
+function LyricsPane({ project, player, rec, countdown, run }) {
   const spb = 60 / project.bpm, bpb = (project.time_sig[0] * 4) / project.time_sig[1]
-  const righe = useMemo(() => righeKaraoke(project.sections), [project.sections])
-  const [pos, setPos] = useState({ i: -1, next: 0 })
+  const guida = useMemo(() => righeGuida(project), [project.tracks, project.sections, project.time_sig])
+  const sezioni = useMemo(() => righeKaraoke(project.sections), [project.sections])
+  const righe = guida.length ? guida : sezioni
+  const [pos, setPos] = useState({ i: -1, next: 0, w: -1 })
   const linea = useRef(null)
   useEffect(() => player.onFrame(t => {
-    const r = rigaAl(righe, t / spb / bpb + 1)
-    setPos(p => (p.i === r.i && p.next === r.next ? p : r))
-    if (linea.current) linea.current.style.setProperty('--p', r.i >= 0 ? (r.progress * 100).toFixed(1) + '%' : '0%')
+    const bar = t / spb / bpb + 1
+    const r = rigaAl(righe, bar)
+    const parola = r.i >= 0 && righe[r.i].words ? parolaAl(righe[r.i].words, bar) : { w: -1, progress: r.progress }
+    setPos(p => (p.i === r.i && p.next === r.next && p.w === parola.w ? p : { ...r, w: parola.w }))
+    const el = linea.current && (righe[r.i]?.words ? linea.current.querySelector('.now') : linea.current)
+    if (el) el.style.setProperty('--p', r.i >= 0 ? (parola.progress * 100).toFixed(1) + '%' : '0%')
   }), [player, righe, spb, bpb])
-  if (!righe.length) return <div className="lyrics-pane"><p className="hint">Write lyrics in a section (click its marker: one line per bar,
-    or <code>5 | line</code> to put a line on bar 5), or ask the Assistant to write them.</p></div>
+  const [scrivi, setScrivi] = useState(false)
+  const [testo, setTesto] = useState('')
+  const [stile, setStile] = useState('rap')
+  const [lav, setLav] = useState(false)
+  const [esito, setEsito] = useState('')
+  // grandezza del testo del gobbo: si ricorda in questo browser (da lontano dal leggio serve grande)
+  const [dim, setDim] = useState(() => { try { return Number(localStorage.getItem('medit.karaoke.size')) || 1 } catch { return 1 } })
+  const cambiaDim = d => {
+    const v = Math.round(clamp(dim + d, 0.6, 3) * 10) / 10
+    setDim(v)
+    try { localStorage.setItem('medit.karaoke.size', String(v)) } catch { /* solo per ora */ }
+  }
+  const haSezioni = project.sections.some(s => (s.lyrics || '').trim())
+  const metti = async daTesto => {
+    setLav(true); setEsito('')
+    const r = await run('lyrics_guide', { ...(daTesto ? { text: testo } : {}), style: stile })
+    setLav(false)
+    const x = r?.result
+    if (x) {
+      setEsito(`${x.lines} lines on the beat${x.report[0] !== 'ok' ? ' · ' + x.report.join(' · ') : ''}`)
+      if (daTesto) setScrivi(false)
+    }
+  }
+  const barra = (
+    <div className="k-tools">
+      <select value={stile} onChange={e => setStile(e.target.value)} title="rap: spoken flow on a 16th grid · sing: a melody on the chords">
+        <option value="rap">Rap flow</option><option value="sing">Sung</option></select>
+      {haSezioni && <button disabled={lav} onClick={() => metti(false)}
+        title="Put every syllable of the section lyrics on the beat (a muted guide track you can edit in the piano roll)">
+        {lav ? 'Placing…' : guida.length ? 'Re-place on the beat' : 'Place on the beat'}</button>}
+      <button className={scrivi ? 'on' : ''} onClick={() => setScrivi(!scrivi)}
+        title="Paste lyrics: [Verse] / [Chorus] send the lines into those sections">Paste lyrics…</button>
+      <span className="k-size" title="Text size">
+        <button disabled={dim <= 0.6} onClick={() => cambiaDim(-0.1)} title="Smaller text">A−</button>
+        <button className="k-size-val" onClick={() => cambiaDim(1 - dim)} title="Reset to 100%">{Math.round(dim * 100)}%</button>
+        <button disabled={dim >= 3} onClick={() => cambiaDim(0.1)} title="Bigger text">A+</button>
+      </span>
+      {esito && <span className="hint ellipsis" title={esito}>{esito}</span>}
+    </div>)
+  const incolla = scrivi && (
+    <div className="k-paste">
+      <textarea value={testo} onChange={e => setTesto(e.target.value)} rows={6} autoFocus
+        placeholder={'[Verse]\nfirst line\nsecond line\n\n[Chorus]\n…\n\n(one line per line of the song; "9 | line" pins a line to bar 9)'} />
+      <button className="primary" disabled={lav || !testo.trim()} onClick={() => metti(true)}>{lav ? 'Placing…' : 'Place on the beat'}</button>
+    </div>)
+  if (!righe.length) return <div className="lyrics-pane">{barra}{incolla || <p className="hint">Paste your lyrics and medit puts every word
+    on the beat, karaoke style — or write them in a section (click its marker) and press <i>Place on the beat</i>.
+    You can also ask the Assistant: “put these lyrics on the beat”.</p>}</div>
   const cur = pos.i >= 0 ? righe[pos.i] : null
   const prossima = righe[pos.i >= 0 ? pos.i + 1 : pos.next]
   const prima = pos.i > 0 ? righe[pos.i - 1] : null
   return (
-    <div className="lyrics-pane karaoke">
+    <div className="lyrics-pane karaoke" style={{ '--ks': dim }}>
+      {barra}{incolla}
       <div className="k-head">{(cur || prossima)?.section}{rec === 'count' && <b className="k-count">{countdown}</b>}</div>
       {prima && <div className="k-prev">{prima.text}</div>}
-      <div className="k-line" ref={linea}>{cur ? cur.text : prossima ? <span className="k-wait">get ready · bar {Math.floor(prossima.bar0)}</span> : ''}</div>
+      {cur?.words
+        ? <div className="k-line k-words" ref={linea}>{cur.words.map((w, k) =>
+          <span key={k} className={k < pos.w ? 'done' : k === pos.w ? 'now' : ''}>{w.text}</span>)}</div>
+        : <div className="k-line" ref={linea}>{cur ? cur.text : prossima ? <span className="k-wait">get ready · bar {Math.floor(prossima.bar0)}</span> : ''}</div>}
       {prossima && <div className="k-next">{prossima.text}</div>}
     </div>
   )
@@ -370,7 +443,7 @@ export default function Dock({ project, sel, view, setView, fxIndex, setFxIndex,
   useEffect(() => { if (!tabs.some(([k]) => k === tab)) setTab('effects') })
   // si registra su una traccia audio e c'e' un testo: il gobbo si apre da solo
   useEffect(() => {
-    if ((rec === 'count' || rec === 'rec') && track?.kind === 'audio' && project.sections.some(s => s.lyrics)) setTab('lyrics')
+    if ((rec === 'count' || rec === 'rec') && track?.kind === 'audio' && (project.sections.some(s => s.lyrics) || righeGuida(project).length)) setTab('lyrics')
   }, [rec])
   const chains = catalog.chains || []
   const nome = mode === 'master' ? 'Master' : mode === 'mixer' ? 'Mixer' : mode === 'section' ? section.name : track.name
@@ -405,7 +478,7 @@ export default function Dock({ project, sel, view, setView, fxIndex, setFxIndex,
         {mode === 'track' && tab === 'sound' && <SoundPanel track={track} catalog={catalog} run={run} />}
         {mode === 'track' && tab === 'track' && <TrackPanel track={track} project={project} run={run} />}
         {mode === 'track' && tab === 'clip' && clip && <ClipPanel clip={clip} track={track} project={project} run={run} playheadBar={playheadBar} onOpen={() => onOpenClip(clip.id)} />}
-        {mode === 'track' && tab === 'lyrics' && <LyricsPane project={project} player={player} rec={rec} countdown={countdown} />}
+        {mode === 'track' && tab === 'lyrics' && <LyricsPane project={project} player={player} rec={rec} countdown={countdown} run={run} />}
       </div>
     </div>
   )

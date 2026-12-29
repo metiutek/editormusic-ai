@@ -172,6 +172,12 @@ def stato() -> dict:
     return out
 
 
+def memoria_gpu_finita(log: str) -> bool:
+    """Il processo e' morto perche' la GPU non aveva memoria (torch o onnxruntime)?"""
+    return bool(re.search(r"CUDA (error: )?out of memory|OutOfMemoryError|cudaErrorMemoryAllocation|"
+                          r"CUBLAS_STATUS_ALLOC_FAILED|Failed to allocate memory", log, re.I))
+
+
 def _nome_stem(f: Path) -> str:
     gruppi = re.findall(r"\(([^)]+)\)", f.stem)
     return gruppi[-1] if gruppi else f.stem
@@ -187,13 +193,22 @@ def separa(src: Path, outdir: Path, model: str | None = None, timeout: float = 3
     mdir.mkdir(parents=True, exist_ok=True)
     outdir.mkdir(parents=True, exist_ok=True)
     prima = set(outdir.glob("*.wav"))
-    try:
-        p = subprocess.run([py, "-c", _SCRIPT, str(src), str(outdir), nome, str(mdir)], capture_output=True,
-                           timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-    except subprocess.TimeoutExpired as exc:
-        raise UvrError("UVR separation took too long") from exc
-    nuovi = sorted(set(outdir.glob("*.wav")) - prima)
-    log = "\n".join((x or b"").decode("utf-8", "replace") for x in (p.stdout, p.stderr))
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    for tentativo in ("gpu", "cpu"):
+        try:
+            p = subprocess.run([py, "-c", _SCRIPT, str(src), str(outdir), nome, str(mdir)], capture_output=True,
+                               timeout=timeout, env=env)
+        except subprocess.TimeoutExpired as exc:
+            raise UvrError("UVR separation took too long") from exc
+        nuovi = sorted(set(outdir.glob("*.wav")) - prima)
+        log = "\n".join((x or b"").decode("utf-8", "replace") for x in (p.stdout, p.stderr))
+        # GPU piena (ComfyUI, Applio, un altro modello caricato): si rifa' sulla CPU, piu' lenta ma va
+        if tentativo == "gpu" and len(nuovi) < 2 and memoria_gpu_finita(log):
+            for f in nuovi:
+                f.unlink(missing_ok=True)
+            env = {**env, "CUDA_VISIBLE_DEVICES": "-1"}
+            continue
+        break
     try:
         (outdir / "uvr.log").write_text(log, encoding="utf-8")   # per capire cosa e' successo
     except OSError:

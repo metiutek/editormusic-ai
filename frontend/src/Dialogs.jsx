@@ -1,6 +1,7 @@
 // Finestre: nuova canzone, apri/importa (sfoglia il disco), esporta, domande dell'assistente.
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
+import { IMPORT_ACCEPT } from './util.js'
 
 // Esc chiude solo la finestra in cima: l'ultima .modal-bg nel documento (una finestra aperta
 // da un'altra le sta dentro, quindi dopo). Ognuna tiene sul suo elemento come chiudersi.
@@ -66,8 +67,9 @@ export function NewSong({ modes, home, collections, collection = '', onCreate, o
   )
 }
 
-export function Browse({ mode, home, onPick, onClose }) {
+export function Browse({ mode, home, onPick, onUpload, onClose }) {
   const [dir, setDir] = useState(null)
+  const fileRef = useRef(null)
   const [err, setErr] = useState('')
   const [chosen, setChosen] = useState([])
   const go = async p => {
@@ -80,9 +82,9 @@ export function Browse({ mode, home, onPick, onClose }) {
     if (mode === 'open') return onPick([f.path])
     if (f.kind !== 'doc') setChosen(c => c.includes(f.path) ? c.filter(x => x !== f.path) : [...c, f.path])
   }
-  const icona = f => f.dir ? '📁' : f.kind === 'doc' ? '📄' : f.kind === 'midi' ? '🎹' : '🎵'
+  const icona = f => f.dir ? '📁' : f.kind === 'doc' ? '📄' : f.kind === 'midi' ? '🎹' : f.kind === 'video' ? '🎬' : '🎵'
   const voci = (dir?.entries || []).filter(f => mode !== 'folder' || f.dir)
-  const titolo = { open: 'Open a song, an audio file or a MIDI file', folder: 'Choose a folder' }[mode] || 'Import audio or MIDI'
+  const titolo = { open: 'Open a song, an audio file or a MIDI file', folder: 'Choose a folder' }[mode] || 'Import audio, video or MIDI'
   return (
     <Modal title={titolo} onClose={onClose}>
       <div className="row">
@@ -98,7 +100,7 @@ export function Browse({ mode, home, onPick, onClose }) {
             onClick={() => click(f)} onDoubleClick={() => !f.dir && onPick([f.path])}>
             <span>{icona(f)}</span> {f.name}
           </div>))}
-        {dir && !voci.length && <p className="hint">{mode === 'folder' ? 'No folders inside.' : 'No songs, audio or MIDI files here.'}</p>}
+        {dir && !voci.length && <p className="hint">{mode === 'folder' ? 'No folders inside.' : 'No songs, audio, video or MIDI files here.'}</p>}
       </div>
       {mode === 'folder' && <div className="modal-foot">
         <span className="hint ellipsis">{dir?.path}</span>
@@ -106,7 +108,13 @@ export function Browse({ mode, home, onPick, onClose }) {
         <button className="primary" disabled={!dir?.path} onClick={() => onPick([dir.path])}>Choose this folder</button>
       </div>}
       {mode === 'import' && <div className="modal-foot">
-        <span className="hint">{chosen.length} selected · they go on new tracks at the playhead</span>
+        <span className="hint">{chosen.length} selected · they go on new tracks at the playhead · from a video only the audio is kept</span>
+        {onUpload && <>
+          <input ref={fileRef} type="file" multiple hidden accept={IMPORT_ACCEPT}
+            onChange={e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) onUpload(fs) }} />
+          <button title="Pick audio, video or MIDI files with the system file picker (also from another computer)"
+            onClick={() => fileRef.current?.click()}>From computer…</button>
+        </>}
         <button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={!chosen.length} onClick={() => onPick(chosen)}>Import</button>
       </div>}

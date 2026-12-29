@@ -874,7 +874,8 @@ def validate(name: str, params: dict | None, partial: bool = False) -> dict:
                 raise ValueError(f"{name}.{k} must be a number") from None
             lo, hi = p.get("min"), p.get("max")
             if (lo is not None and v < lo) or (hi is not None and v > hi):
-                raise ValueError(f"{name}.{k}={v} out of range [{lo}, {hi}]")
+                unita = f" {p['unit']}" if p.get("unit") else ""
+                raise ValueError(f"{name}.{k}={v} out of range [{lo}, {hi}]{unita}")
         out[k] = v
     return out
 

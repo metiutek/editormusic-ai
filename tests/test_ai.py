@@ -412,3 +412,66 @@ def test_controllo_dei_servizi_spenti_e_rapido():
     t = time.time()
     assert voce.ui_attiva(porta) is False and voce.porta_aperta(porta) is False
     assert time.time() - t < 1.0
+
+
+def test_uvr_out_of_gpu_memory_retries_on_cpu(store, tone_wav, tmp_path, monkeypatch):
+    comandi = _uvr_finto(tmp_path, monkeypatch)
+    buono, ambienti = comandi.run, []
+
+    def run_gpu_piena(cmd, capture_output=True, timeout=0, env=None):
+        ambienti.append(env.get("CUDA_VISIBLE_DEVICES"))
+        if env.get("CUDA_VISIBLE_DEVICES") != "-1":
+            class R:
+                returncode, stdout, stderr = 1, b"", b"torch.AcceleratorError: CUDA error: out of memory"
+            return R()
+        return buono(cmd, capture_output, timeout, env)
+
+    monkeypatch.setattr(uvr.subprocess, "run", run_gpu_piena)
+    r = store.add_audio(path=tone_wav)
+    s = store.separate_stems(r["id"])
+    assert ambienti == [None, "-1"]
+    assert {x["stem"] for x in s["stems"]} == {"Vocals", "Instrumental"}
+
+
+def test_uvr_other_errors_do_not_retry(store, tone_wav, tmp_path, monkeypatch):
+    _uvr_finto(tmp_path, monkeypatch)
+    chiamate = []
+
+    def run_rotto(cmd, capture_output=True, timeout=0, env=None):
+        chiamate.append(cmd)
+
+        class R:
+            returncode, stdout, stderr = 1, b"", b"ModuleNotFoundError: onnxruntime"
+        return R()
+
+    monkeypatch.setattr(uvr.subprocess, "run", run_rotto)
+    r = store.add_audio(path=tone_wav)
+    with pytest.raises(EditError, match="onnxruntime"):
+        store.separate_stems(r["id"])
+    assert len(chiamate) == 1
+
+
+def test_demucs_out_of_gpu_memory_retries_on_cpu(tmp_path, monkeypatch):
+    src = tmp_path / "song.wav"
+    sf.write(src, np.zeros((4410, 2), dtype=np.float32), 44100)
+    monkeypatch.setattr(separa, "python", lambda: "python")
+    comandi = []
+
+    def run(cmd, capture_output=True, timeout=0, env=None):
+        comandi.append(cmd)
+
+        class R:
+            returncode, stdout, stderr = 0, b"", b""
+        if "cpu" not in cmd:
+            R.returncode, R.stderr = 1, b"RuntimeError: CUDA out of memory. Tried to allocate 2.00 GiB"
+            return R()
+        cartella = Path(cmd[cmd.index("-o") + 1]) / "htdemucs" / src.stem
+        cartella.mkdir(parents=True)
+        for n in ("vocals", "no_vocals"):
+            shutil.copyfile(src, cartella / f"{n}.wav")
+        return R()
+
+    monkeypatch.setattr(separa.subprocess, "run", run)
+    out = separa.separa(src, tmp_path / "out", two_stems=True)
+    assert set(out) == {"vocals", "no_vocals"}
+    assert comandi[1][-3:] == ["-d", "cpu", str(src)]

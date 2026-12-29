@@ -864,16 +864,16 @@ class Store:
             if render.resolve(a.path, self.base_dir).resolve() == Path(p):
                 return a
         try:
+            if f.suffix.lower() not in _NATIVI:
+                # m4a, video...: l'audio estratto una volta in un WAV nella cartella del documento,
+                # letto per sempre senza ffmpeg (decodificato una volta sola: un video lungo pesa)
+                x = audio_io.load(p, self.project.sample_rate)
+                dest = self.assets_dir() / f"{f.stem}_{uuid.uuid4().hex[:6]}.wav"
+                audio_io.write(dest, x, self.project.sample_rate, 24)
+                p = str(dest)
             inf = audio_io.info(p)
         except audio_io.AudioError as exc:
             raise EditError(str(exc)) from exc
-        if f.suffix.lower() not in _NATIVI:
-            # m4a, video...: una copia WAV nella cartella del documento, letta per sempre senza ffmpeg
-            x = audio_io.load(p, self.project.sample_rate)
-            dest = self.assets_dir() / f"{f.stem}_{uuid.uuid4().hex[:6]}.wav"
-            audio_io.write(dest, x, self.project.sample_rate, 24)
-            p = str(dest)
-            inf = audio_io.info(p)
         a = Asset(id=new_id("A"), path=self._percorso_asset(Path(p)), name=f.stem, duration=inf["duration"],
                   sample_rate=inf["sample_rate"], channels=inf["channels"])
         if detect and inf["duration"] >= 4:
@@ -1810,7 +1810,7 @@ class Store:
                 return t
         if not track:
             for t in self.project.tracks:
-                if t.instrument is not None and t.instrument.type == "voice":
+                if t.instrument is not None and t.instrument.type == "voice" and t.role != "lyrics":
                     if voice:
                         t.instrument = self._instrument(voice, None, None)
                     return t
@@ -1828,7 +1828,6 @@ class Store:
         """Una voce che canta sulla base. ``text``: una frase per riga, ``battuta | sillabe | note``
         (le note si possono omettere: le compone medit sugli accordi); senza ``text`` si cantano
         i testi delle sezioni. Le frasi riscrivono quello che la traccia aveva in quei punti."""
-        p = self.project
         with self._edit():
             t = self._traccia_voce(track, voice)
             par = t.instrument.params
@@ -1840,7 +1839,6 @@ class Store:
                 par["engine"] = engine
             vp = synth.merged("voice", par)
             lingua = str(vp["language"])
-            basso, alto = int(vp["low"]), int(vp["high"])
             try:
                 if text and text.strip():
                     frasi = canto.parse_testo(text, lingua, self.bpb)
@@ -1848,51 +1846,7 @@ class Store:
                     frasi = self._frasi_dalle_sezioni(lingua, bar, bars)
             except canto.CantoError as exc:
                 raise EditError(str(exc)) from exc
-            inizi: list[float] = []
-            cur = self._beat(bar) if bar else 0.0
-            for f in frasi:
-                inizi.append(self._beat(f.bar) if f.bar is not None else cur)
-                cur = inizi[-1] + (sum(x.length for x in f.note) if f.note else 2 * self.bpb)
-                cur = math.ceil(cur / (self.bpb / 2) - 1e-9) * (self.bpb / 2)
-            fine_mappa = max([s + 4 * self.bpb for s in inizi] + [p.end_beat()])
-            mappa = self._mappa_accordi(0.0, fine_mappa)
-
-            def accordi(b: float) -> list[int]:
-                for s0, s1, _, pcs in mappa:
-                    if s0 <= b + 1e-6 < s1:
-                        return pcs
-                return []
-
-            scala = theory.scale_pcs(p.key, p.mode)
-            rapporto, tot_note = [], 0
-            for i, (f, s) in enumerate(zip(frasi, inizi)):
-                if f.note is None:
-                    lim = inizi[i + 1] if i + 1 < len(inizi) else None
-                    sez = next((x for x in p.sections if x.start - 1e-6 <= s < x.end), None)
-                    if lim is None or lim <= s:
-                        lim = min(sez.end, s + 2 * self.bpb) if sez else s + 2 * self.bpb
-                        lim = max(lim, s + self.bpb)
-                    alza = 3 if sez and re.search(r"chorus|ritornello|hook|refrain", sez.name, re.I) else 0
-                    f.note = canto.componi(f.sillabe, lim - s, accordi, scala, basso, alto, s, self.bpb, alza,
-                                           seed + i)
-                note, fatto = canto.note_clip(f.sillabe, f.note)
-                if not note:
-                    raise EditError(f"line {f.riga}: no notes to sing")
-                fine = s + max(n["start"] + n["length"] for n in note)
-                # la frase prende il posto di quello che c'era li' sulla traccia
-                for c in list(t.clips):
-                    if c.start < fine - 1e-6 and c.end > s + 1e-6:
-                        t.clips.remove(c)
-                lunghezza = max(n["start"] + n["length"] for n in note)
-                c = Clip(id=new_id("C"), name=f.testo[:40], kind="midi", start=_r(s), length=_r(lunghezza),
-                         notes=[self._norm_note(n) for n in note])
-                t.clips.append(c)
-                tot_note += len(note)
-                avvisi = fatto + canto.controlla(note, s, accordi, basso, alto, self.bpb)
-                riga = f"{self._bar(s):g} {f.testo[:30]}"
-                if avvisi:
-                    rapporto.append(f"{riga}: " + "; ".join(avvisi))
-            t.clips.sort(key=lambda c: c.start)
+            inizi, rapporto, tot_note = self._canta_frasi(t, vp, frasi, bar, seed)
         nome_motore, _ = canto.motore(vp)
         out = {"track": t.name, "track_id": t.id, "phrases": len(frasi), "notes": tot_note,
                "bars": f"{self._bar(min(inizi)):g}-{self._bar(max(c.end for c in t.clips)):g}",
@@ -1903,6 +1857,60 @@ class Store:
         else:
             out["credit"] = "Vocal: Chiaki" if "chiaki" in str(vp.get("voicebank") or "chiaki").lower() else None
         return out
+
+    def _canta_frasi(self, t: Track, vp: dict, frasi: list, bar: float | None, seed: int = 0,
+                     controlla: bool = True, nome_lungo: bool = False) -> tuple[list[float], list[str], int]:
+        """Le frasi -> clip sulla traccia ``t`` (dentro un ``_edit``): ognuna prende il posto di
+        quello che c'era li'; le frasi senza note le compone ``canto.componi`` sugli accordi.
+        Restituisce gli inizi (beat), il rapporto e quante note."""
+        p = self.project
+        basso, alto = int(vp["low"]), int(vp["high"])
+        inizi: list[float] = []
+        cur = self._beat(bar) if bar else 0.0
+        for f in frasi:
+            inizi.append(self._beat(f.bar) if f.bar is not None else cur)
+            cur = inizi[-1] + (sum(x.length for x in f.note) if f.note else 2 * self.bpb)
+            cur = math.ceil(cur / (self.bpb / 2) - 1e-9) * (self.bpb / 2)
+        fine_mappa = max([s + 4 * self.bpb for s in inizi] + [p.end_beat()])
+        mappa = self._mappa_accordi(0.0, fine_mappa)
+
+        def accordi(b: float) -> list[int]:
+            for s0, s1, _, pcs in mappa:
+                if s0 <= b + 1e-6 < s1:
+                    return pcs
+            return []
+
+        scala = theory.scale_pcs(p.key, p.mode)
+        rapporto, tot_note = [], 0
+        for i, (f, s) in enumerate(zip(frasi, inizi)):
+            if f.note is None:
+                lim = inizi[i + 1] if i + 1 < len(inizi) else None
+                sez = next((x for x in p.sections if x.start - 1e-6 <= s < x.end), None)
+                if lim is None or lim <= s:
+                    lim = min(sez.end, s + 2 * self.bpb) if sez else s + 2 * self.bpb
+                    lim = max(lim, s + self.bpb)
+                alza = 3 if sez and re.search(r"chorus|ritornello|hook|refrain", sez.name, re.I) else 0
+                f.note = canto.componi(f.sillabe, lim - s, accordi, scala, basso, alto, s, self.bpb, alza,
+                                       seed + i)
+            note, fatto = canto.note_clip(f.sillabe, f.note)
+            if not note:
+                raise EditError(f"line {f.riga}: no notes to sing")
+            fine = s + max(n["start"] + n["length"] for n in note)
+            # la frase prende il posto di quello che c'era li' sulla traccia
+            for c in list(t.clips):
+                if c.start < fine - 1e-6 and c.end > s + 1e-6:
+                    t.clips.remove(c)
+            lunghezza = max(n["start"] + n["length"] for n in note)
+            c = Clip(id=new_id("C"), name=f.testo if nome_lungo else f.testo[:40], kind="midi", start=_r(s),
+                     length=_r(lunghezza), notes=[self._norm_note(n) for n in note])
+            t.clips.append(c)
+            tot_note += len(note)
+            avvisi = fatto + (canto.controlla(note, s, accordi, basso, alto, self.bpb) if controlla else [])
+            riga = f"{self._bar(s):g} {f.testo[:30]}"
+            if avvisi:
+                rapporto.append(f"{riga}: " + "; ".join(avvisi))
+        t.clips.sort(key=lambda c: c.start)
+        return inizi, rapporto, tot_note
 
     def _frasi_dalle_sezioni(self, lingua: str, bar: float | None, bars: float | None) -> list:
         """Senza testo: ogni riga del testo di una sezione e' una frase, distribuite nella sezione."""
@@ -1928,6 +1936,165 @@ class Store:
             raise EditError("nothing to sing: pass text (one phrase per line) or add lyrics to the sections "
                             "(set_lyrics / structure)")
         return out
+
+    # ---- testo a tempo (gobbo karaoke) ---------------------------------
+    _SINONIMI_SEZ = {"strofa": "verse", "ritornello": "chorus", "rit": "chorus", "hook": "chorus",
+                     "ponte": "bridge", "prechorus": "pre", "pre-chorus": "pre", "pre-ritornello": "pre"}
+
+    def _sezione_per(self, intestazione: str, usate: set) -> Any:
+        """``[Strofa 2]`` -> la sezione con quel nome (anche Verse/Strofa, Chorus/Ritornello), la prima
+        non ancora usata."""
+        def norm(x: str) -> str:
+            return re.sub(r"\s+", " ", x.strip().lower())
+
+        def tipo(x: str) -> str:
+            w = norm(x).split(" ")[0] if norm(x) else ""
+            return self._SINONIMI_SEZ.get(w, w)
+
+        libere = [s for s in sorted(self.project.sections, key=lambda s: s.start) if s.id not in usate]
+        h = norm(intestazione)
+        for s in libere:
+            if norm(s.name) == h:
+                return s
+        num = re.findall(r"\d+", h)
+        for s in libere:
+            if tipo(s.name) == tipo(h) and (not num or re.findall(r"\d+", norm(s.name)) == num):
+                return s
+        return next((s for s in libere if tipo(s.name) == tipo(h)), None)
+
+    def _righe_guida(self, text: str | None, bar: float | None, bars: float | None,
+                     line_bars: float | None) -> list[tuple[float, float, str, Any]]:
+        """Le righe del testo -> (beat d'inizio, beat di spazio, testo, sezione o None)."""
+        fissa = re.compile(r"^(\d+(?:\.\d+)?)\s*\|\s*(.*)$")
+        blocchi: list[tuple[Any, list[str]]] = []
+        if text and text.strip():
+            usate: set = set()
+            cur: tuple[Any, list[str]] = (None, [])
+            for r in str(text).splitlines():
+                r = r.strip()
+                m = re.fullmatch(r"\[([^\]]*)\]", r)
+                if m:
+                    if cur[1]:
+                        blocchi.append(cur)
+                    s = self._sezione_per(m.group(1), usate)
+                    if s is not None:
+                        usate.add(s.id)
+                    cur = (s, [])
+                elif r and not r.startswith("#"):
+                    cur[1].append(r)
+            if cur[1]:
+                blocchi.append(cur)
+        else:
+            da = self._beat(bar) if bar else 0.0
+            a = da + self._bars(bars) if bars else float("inf")
+            for s in sorted(self.project.sections, key=lambda s: s.start):
+                if s.end <= da + 1e-6 or s.start >= a - 1e-6:
+                    continue
+                righe = [r.strip() for r in s.lyrics.splitlines()
+                         if r.strip() and not re.fullmatch(r"\[[^\]]*\]", r.strip()) and not r.strip().startswith("#")]
+                if righe:
+                    blocchi.append((s, righe))
+            if not blocchi:
+                raise EditError("no lyrics: pass text= (one line per line of the song, [Verse] to put the lines after it "
+                                "in that section) or write lyrics in the sections (set_section)")
+        out: list[tuple[float, float, str, Any]] = []
+        cur_beat = self._beat(bar) if bar and text else 0.0
+        for s, righe in blocchi:
+            fisse, libere = [], []
+            for r in righe:
+                m = fissa.match(r)
+                if m:
+                    fisse.append((self._beat(float(m.group(1))), m.group(2).split("|")[0].strip()))
+                else:
+                    libere.append(r.split("|")[0].strip())
+            if s is not None:
+                inizio, fine = s.start, s.end
+            else:
+                inizio, fine = cur_beat, float("inf")
+            if line_bars:
+                passo = self._bars(line_bars)
+            elif s is not None and libere:
+                quota = s.length / len(libere)
+                passo = (max(self.bpb, math.floor(quota / self.bpb + 1e-9) * self.bpb) if quota >= self.bpb
+                         else max(self.bpb / 2, math.floor(quota / (self.bpb / 2) + 1e-9) * (self.bpb / 2)))
+            else:
+                passo = 0.0                     # 1 battuta, 2 se la riga e' lunga: sotto
+            b = inizio
+            for r in libere:
+                lung = passo or (2 * self.bpb if len(canto.sillaba_testo(r)) > 14 else self.bpb)
+                out.append((b, lung, r, s))
+                b += lung
+            out.extend((x, 0.0, r, s) for x, r in fisse)
+            cur_beat = max(cur_beat, b if s is None else fine)
+        out = [x for x in out if x[2]]
+        out.sort(key=lambda x: x[0])
+        # lo spazio di una riga: fino alla prossima, dentro la sua sezione
+        finale = []
+        for i, (b, lung, r, s) in enumerate(out):
+            prossima = out[i + 1][0] if i + 1 < len(out) else None
+            spazio = (prossima - b) if prossima is not None and prossima > b else (lung or self.bpb)
+            spazio = min(spazio, lung or 2 * self.bpb)
+            if s is not None and b < s.end:
+                spazio = min(spazio, s.end - b)
+            finale.append((b, max(self.bpb / 4, spazio), r, s))
+        return finale
+
+    def lyrics_guide(self, text: str | None = None, bar: float | None = None, bars: float | None = None,
+                     style: str = "rap", line_bars: float | None = None, language: str | None = None,
+                     seed: int = 0) -> dict:
+        """Il testo sulla timeline a tempo, per registrarlo: ogni sillaba su una nota di una traccia
+        guida muta ("Lyrics", ruolo ``lyrics``) che la timeline e il gobbo karaoke mostrano parola per
+        parola. ``style`` rap = flow in semicrome (``canto.flow``), sing = melodia sugli accordi."""
+        if style not in ("rap", "sing"):
+            raise EditError("style must be rap (spoken flow on the grid) or sing (a melody on the chords)")
+        with self._edit():
+            righe = self._righe_guida(text, bar, bars, line_bars)
+            t = next((x for x in self.project.tracks if x.role == "lyrics" and x.kind == "midi"), None)
+            suono = "rap voice" if style == "rap" else "male voice"
+            if t is None:
+                r = self.add_track(kind="midi", name="Lyrics", sound=suono, role="lyrics")
+                t = self.project.track(r["id"])
+                t.mute = True
+                t.instrument = None
+            if t.instrument is None or t.instrument.type != "voice" or t.instrument.params.get("style", "sing") != style:
+                t.instrument = self._instrument(suono, None, None)
+                # una guida: veloce, niente GPU ne' Applio (nel pannello Sound si sceglie la voce vera)
+                t.instrument.params.update(engine="guide", timbre="")
+            par = t.instrument.params
+            if language:
+                par["language"] = str(language)
+            vp = synth.merged("voice", par)
+            lingua = str(vp["language"])
+            # la guida nuova prende il posto di quella vecchia nel tratto che copre
+            da = min(b for b, *_ in righe)
+            a = max(b + sp for b, sp, *_ in righe)
+            if not text and not bar and not bars:
+                da, a = 0.0, float("inf")
+            t.clips = [c for c in t.clips if c.end <= da + 1e-6 or c.start >= a - 1e-6]
+            frasi, rapporto, sillabe = [], [], 0
+            voce = int(vp.get("rap_pitch") or vp["low"]) + 2
+            for k, (b, spazio, testo, _s) in enumerate(righe, 1):
+                syl = canto.sillaba_testo(testo, lingua)
+                if not syl:
+                    continue
+                note = None
+                if style == "rap":
+                    note, g = canto.flow(syl, spazio, b, self.bpb, voce)
+                    n = sum(1 + x.extra for x in syl)
+                    if g < 1 / 6 - 1e-6:
+                        rapporto.append(f"{self._bar(b):g} {testo[:30]}: crowded, {n} syllables in "
+                                        f"{spazio / self.bpb:g} bars - split the line or give it more room")
+                sillabe += len(syl)
+                frasi.append(canto.Frase(riga=k, bar=self._bar(b), testo=testo, sillabe=syl, note=note))
+            if not frasi:
+                raise EditError("no lyrics to place")
+            _, avvisi, _ = self._canta_frasi(t, vp, frasi, None, seed, controlla=False, nome_lungo=True)
+            rapporto += avvisi
+        return {"track": t.name, "track_id": t.id, "lines": len(frasi), "syllables": sillabe, "style": style,
+                "bars": f"{self._bar(da if math.isfinite(da) else 0):g}-{self._bar(max(c.end for c in t.clips)):g}",
+                "report": rapporto or ["ok"],
+                "note": "muted guide track: the timeline and the karaoke (Lyrics tab of an audio track) show each word "
+                        "in time; unmute it to hear the flow, move syllables in the piano roll to change it"}
 
     # ---- effetti -------------------------------------------------------
     def _catena(self, target: str) -> tuple[list[Effect], str, Track | None]:

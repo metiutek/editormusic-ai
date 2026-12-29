@@ -198,6 +198,73 @@ export function righeKaraoke(sections) {
   return out
 }
 
+// ---- testo a tempo: le parole di una clip con le sillabe sulle note (lyrics_guide, sing) ----
+// Le sillabe stanno sulle note, le parole nel nome della clip (lyrics_guide ci mette la riga intera):
+// ogni parola si prende le sillabe finche' le lettere tornano. Se non tornano (sillabe cambiate a
+// mano nel piano roll) si mostrano le sillabe. Tempi in beat dall'inizio della clip.
+const lettere = s => (s || '').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '')
+export function paroleClip(clip) {
+  const notes = notesFromList(clip.note_list).filter(n => n.lyric).sort((a, b) => a.start - b.start)
+  const pezzi = []
+  for (const n of notes) {
+    if (n.lyric === '-') {                         // melisma: la vocale di prima continua
+      if (pezzi.length) pezzi[pezzi.length - 1].end = Math.max(pezzi[pezzi.length - 1].end, n.start + n.length)
+      continue
+    }
+    for (const p of n.lyric.split('_')) if (lettere(p)) pezzi.push({ text: p, start: n.start, end: n.start + n.length })
+  }
+  if (!pezzi.length) return []
+  const sillabe = () => pezzi.map(p => ({ ...p }))
+  const out = []
+  let k = 0
+  for (const w of (clip.name || '').split(/\s+/).filter(w => lettere(w))) {
+    const voglio = lettere(w)
+    const a = k
+    let preso = ''
+    while (k < pezzi.length && preso.length < voglio.length) preso += lettere(pezzi[k++].text)
+    if (preso !== voglio) return sillabe()
+    out.push({ text: w.replace(/[-*^]/g, '').replace(/_/g, ' '), start: pezzi[a].start, end: pezzi[k - 1].end })
+  }
+  return k === pezzi.length && out.length ? out : sillabe()
+}
+
+// Le righe del gobbo dalle clip con le sillabe: la traccia guida (ruolo lyrics) se c'e', se no le
+// voci cantate. Come righeKaraoke, piu' le parole con le loro battute.
+export function righeGuida(project) {
+  const bpb = (project.time_sig[0] * 4) / project.time_sig[1]
+  const conTesto = t => t.kind === 'midi' && Array.isArray(t.clips) && t.clips.some(c => (c.note_list || []).some(n => n[4]))
+  const guida = project.tracks.filter(t => t.role === 'lyrics' && conTesto(t))
+  const tracce = guida.length ? guida : project.tracks.filter(conTesto)
+  const out = []
+  for (const t of tracce) {
+    for (const c of t.clips) {
+      if (c.muted) continue
+      const parole = paroleClip(c)
+      if (!parole.length) continue
+      const words = parole.map(w => ({ text: w.text, bar0: c.bar + w.start / bpb, bar1: c.bar + w.end / bpb }))
+      const s = project.sections.find(x => words[0].bar0 >= x.bar && words[0].bar0 < x.bar + x.bars)
+      out.push({ bar0: words[0].bar0, end: words[words.length - 1].bar1, text: words.map(w => w.text).join(' '), words,
+        section: s?.name || '' })
+    }
+  }
+  out.sort((a, b) => a.bar0 - b.bar0)
+  // la riga resta sul gobbo dopo l'ultima parola: fino alla prossima, al massimo una battuta
+  for (let i = 0; i < out.length; i++) {
+    const fine = out[i].end + 1
+    out[i].bar1 = i + 1 < out.length ? Math.max(out[i].end, Math.min(out[i + 1].bar0, fine)) : fine
+  }
+  return out
+}
+
+// la parola sotto il cursore: l'ultima cominciata (-1 = la riga non e' ancora partita) e quanto e' detta 0-1
+export function parolaAl(words, bar) {
+  let i = -1
+  while (i + 1 < words.length && words[i + 1].bar0 <= bar + 1e-9) i++
+  if (i < 0) return { w: -1, progress: 0 }
+  const x = words[i]
+  return { w: i, progress: Math.min(1, (bar - x.bar0) / Math.max(1e-6, x.bar1 - x.bar0)) }
+}
+
 // la riga sotto il cursore (bar, 1-based, con i decimali): indice, avanzamento 0-1 dentro la riga
 export function rigaAl(righe, bar) {
   for (let i = 0; i < righe.length; i++) {
@@ -207,3 +274,11 @@ export function rigaAl(righe, bar) {
   const dopo = righe.findIndex(r => r.bar0 > bar)
   return { i: -1, next: dopo, progress: 0 }
 }
+
+// file che si importano (come model.AUDIO_EXTS / VIDEO_EXTS / MIDI_EXTS): dei video si prende l'audio
+export const AUDIO_EXTS = ['.wav', '.flac', '.ogg', '.mp3', '.aif', '.aiff', '.m4a', '.aac', '.opus', '.wma']
+export const VIDEO_EXTS = ['.mp4', '.m4v', '.mkv', '.mov', '.webm', '.avi', '.wmv', '.flv', '.3gp', '.mpg', '.mpeg', '.ts',
+  '.mts', '.m2ts', '.ogv', '.vob']
+export const MIDI_EXTS = ['.mid', '.midi']
+export const IMPORT_ACCEPT = [...AUDIO_EXTS, ...VIDEO_EXTS, ...MIDI_EXTS, 'audio/*', 'video/*'].join(',')
+export const isVideo = nome => VIDEO_EXTS.some(e => String(nome).toLowerCase().endsWith(e))

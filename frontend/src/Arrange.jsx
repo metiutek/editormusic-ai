@@ -7,7 +7,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { api } from './api.js'
 import Icon from './Icons.jsx'
 import Splitter from './Splitter.jsx'
-import { notesFromList, snap } from './util.js'
+import { notesFromList, paroleClip, snap } from './util.js'
 import { ContextMenu, InlineEdit, Playhead } from './Widgets.jsx'
 
 const HEAD_DEFAULT = 190
@@ -78,6 +78,14 @@ export function MiniNotes({ clip, bpb, bars, w, h }) {
     </svg>)
 }
 
+// le parole di una clip cantata (o della guida di lyrics_guide) dove cadono, sotto la clip
+function ClipWords({ clip, ppb }) {
+  const parole = useMemo(() => paroleClip(clip), [clip.note_list, clip.name])
+  if (!parole.length) return null
+  return <div className="clip-words">{parole.map((w, k) =>
+    <span key={k} style={{ left: w.start * ppb }}>{w.text}</span>)}</div>
+}
+
 // Una clip. memo: trascinarne una non ridisegna le altre.
 const ClipView = memo(function ClipView({ c, t, row, start, len, ppb, bpb, bpm, selected, editing, pending, onDown, onOpen, onMenu, onRename, onStopEdit }) {
   const w = len * ppb
@@ -92,7 +100,8 @@ const ClipView = memo(function ClipView({ c, t, row, start, len, ppb, bpb, bpm, 
         ? <InlineEdit className="clip-edit" value={c.name} onCommit={v => onRename(c.id, v)} onCancel={onStopEdit} />
         : <span className="clip-name">{c.name}</span>}
       {t.kind === 'midi'
-        ? <MiniNotes clip={c} bpb={bpb} bars={len / bpb} w={w} h={ROW - 8} />
+        ? <>{t.role !== 'lyrics' && <MiniNotes clip={c} bpb={bpb} bars={len / bpb} w={w} h={ROW - 8} />}
+          <ClipWords clip={c} ppb={ppb} /></>
         : <Waveform clip={c} seconds={len * 60 / bpm} w={w} h={ROW - 12} />}
       <div className="resize" onPointerDown={e => onDown(e, t, c, row, 'resize')} />
     </div>)

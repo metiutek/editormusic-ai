@@ -44,6 +44,20 @@ registerProcessor('medit-rec', MeditRec)
 
 let moduloCaricato = null
 
+// Livello d'ingresso: i picchi della parte piu' forte stanno a -8 dBFS, margine per cantare piu' forte nel take.
+export const LIVELLO_OBIETTIVO_DB = -8
+export const GUADAGNO_MIN_DB = -12
+export const GUADAGNO_MAX_DB = 24
+const dbLin = db => Math.pow(10, db / 20)
+
+// Guadagno (lineare) da dare all'ingresso dato il picco grezzo ascoltato (0..1, prima del guadagno).
+// null: troppo piano per decidere. clipped: satura gia' prima di medit, il guadagno software non basta.
+export function guadagnoPerPicco(picco, obiettivoDb = LIVELLO_OBIETTIVO_DB) {
+  if (!(picco > dbLin(-54))) return { gain: null, clipped: false }
+  const db = Math.min(GUADAGNO_MAX_DB, Math.max(GUADAGNO_MIN_DB, obiettivoDb - 20 * Math.log10(picco)))
+  return { gain: Math.round(dbLin(db) * 1000) / 1000, clipped: picco >= 0.98 }
+}
+
 export class Recorder {
   constructor(ctxFn) {
     this.ctxFn = ctxFn
@@ -57,16 +71,18 @@ export class Recorder {
     this.deviceId = ''
     this.monitor = { on: false, reverb: false, volume: 0.8 }
     this.calibrated = null          // latenza misurata (s), se c'e'
+    this.gain = 1                   // guadagno d'ingresso (lineare), prima di meter, monitor e registrazione
     try {
       const m = JSON.parse(localStorage.getItem('medit.rec') || '{}')
       this.deviceId = m.deviceId || ''
       Object.assign(this.monitor, m.monitor || {})
       this.calibrated = typeof m.calibrated === 'number' ? m.calibrated : null
+      if (typeof m.gain === 'number' && m.gain > 0) this.gain = m.gain
     } catch { /* default */ }
   }
 
   _salva() {
-    try { localStorage.setItem('medit.rec', JSON.stringify({ deviceId: this.deviceId, monitor: this.monitor, calibrated: this.calibrated })) } catch { /* */ }
+    try { localStorage.setItem('medit.rec', JSON.stringify({ deviceId: this.deviceId, monitor: this.monitor, calibrated: this.calibrated, gain: this.gain })) } catch { /* */ }
   }
 
   get isOpen() { return !!this.stream }
@@ -95,6 +111,36 @@ export class Recorder {
     return p
   }
 
+  get gainDb() { return 20 * Math.log10(this.gain) }
+
+  setGainDb(db) {
+    db = Math.min(GUADAGNO_MAX_DB, Math.max(GUADAGNO_MIN_DB, db))
+    this.gain = Math.round(dbLin(db) * 1000) / 1000
+    if (this.inGain) this.inGain.gain.setTargetAtTime(this.gain, this.ctxFn().currentTime, 0.02)
+    this._salva()
+  }
+
+  // Calibrazione del livello: ascolta per `secondi` (si canta la parte piu' forte) e regola il guadagno.
+  // onTick(secondi rimasti, picco grezzo finora). Restituisce { gain, peak, clipped }.
+  async calibrateLevel(secondi = 4, onTick = () => {}) {
+    await this.open()
+    let picco = 0
+    const t0 = performance.now()
+    await new Promise(fine => {
+      const id = setInterval(() => {
+        picco = Math.max(picco, this.peak() / this.gain)   // il meter sta dopo il guadagno
+        const resto = secondi - (performance.now() - t0) / 1000
+        onTick(Math.max(0, resto), picco)
+        if (resto <= 0) { clearInterval(id); fine() }
+      }, 15)
+    })
+    const g = guadagnoPerPicco(picco)
+    if (g.gain === null) throw new Error('Level not set: the microphone heard almost nothing. Check the input and sing louder.')
+    if (g.clipped) throw new Error('The input clips before it reaches medit: lower the microphone level in the system sound settings (or on the interface), then retry.')
+    this.setGainDb(20 * Math.log10(g.gain))
+    return { gain: this.gain, peak: picco, clipped: false }
+  }
+
   // ascoltarsi in cuffia mentre si canta (con un po' di riverbero, se si vuole)
   setMonitor(ch) {
     Object.assign(this.monitor, ch)
@@ -119,8 +165,8 @@ export class Recorder {
       this.monRev.buffer = ir
       this.monRevGain = ctx.createGain()
       this.monRev.connect(this.monRevGain).connect(this.monGain)
-      this.src.connect(this.monGain)
-      this.src.connect(this.monRev)
+      this.inGain.connect(this.monGain)
+      this.inGain.connect(this.monRev)
     }
     this.monGain.gain.value = this.monitor.on ? this.monitor.volume : 0
     this.monRevGain.gain.value = this.monitor.reverb ? 0.35 : 0
@@ -148,9 +194,12 @@ export class Recorder {
     }
     await moduloCaricato.p
     this.src = ctx.createMediaStreamSource(this.stream)
+    this.inGain = ctx.createGain()
+    this.inGain.gain.value = this.gain
+    this.src.connect(this.inGain)
     this.analyser = ctx.createAnalyser()
     this.analyser.fftSize = 1024
-    this.src.connect(this.analyser)
+    this.inGain.connect(this.analyser)
     this._monitorGraph()
     this.node = new AudioWorkletNode(ctx, 'medit-rec', { numberOfOutputs: 1 })
     // il nodo deve stare nel grafo per girare; esce muto
@@ -170,7 +219,7 @@ export class Recorder {
     this.chunks = []
     this.first = -1
     this.recording = true
-    this.src.connect(this.node)
+    this.inGain.connect(this.node)
   }
 
   // Ferma e restituisce { channels, sampleRate, startTime: secondi di contesto del primo campione, seconds }.
@@ -206,7 +255,7 @@ export class Recorder {
   // dopo uno stop col microfono aperto: un nodo di registrazione nuovo (il vecchio ha finito)
   _nuovoNodo() {
     const ctx = this.ctxFn()
-    try { this.src.disconnect(this.node) } catch { /* */ }
+    try { this.inGain.disconnect(this.node) } catch { /* */ }
     try { this.node.disconnect() } catch { /* */ }
     const vecchio = this.node.port.onmessage
     this.node = new AudioWorkletNode(ctx, 'medit-rec', { numberOfOutputs: 1 })
@@ -254,6 +303,7 @@ export class Recorder {
 
   close() {
     try { this.src?.disconnect() } catch { /* */ }
+    try { this.inGain?.disconnect() } catch { /* */ }
     try { this.node?.disconnect() } catch { /* */ }
     try { this.muto?.disconnect() } catch { /* */ }
     try { this.monGain?.disconnect(); this.monRev?.disconnect() } catch { /* */ }
@@ -261,6 +311,7 @@ export class Recorder {
     this.stream = null
     this.node = null
     this.src = null
+    this.inGain = null
     this.analyser = null
     this.monGain = null
     this.level = 0

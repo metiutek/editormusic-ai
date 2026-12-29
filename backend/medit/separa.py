@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .uvr import memoria_gpu_finita
+
 MODELS = ("htdemucs", "htdemucs_ft", "mdx_extra")
 STEMS4 = ("vocals", "drums", "bass", "other")
 
@@ -50,10 +52,18 @@ def separa(src: Path, outdir: Path, two_stems: bool = False, model: str = "htdem
     if two_stems:
         cmd += ["--two-stems", "vocals"]
     cmd.append(str(src))
-    try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-    except subprocess.TimeoutExpired as exc:
-        raise SeparaError("Demucs took too long") from exc
+    for tentativo in ("gpu", "cpu"):
+        try:
+            p = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        except subprocess.TimeoutExpired as exc:
+            raise SeparaError("Demucs took too long") from exc
+        log = (p.stdout or b"").decode("utf-8", "replace") + (p.stderr or b"").decode("utf-8", "replace")
+        # GPU piena: si rifa' sulla CPU
+        if tentativo == "gpu" and p.returncode != 0 and memoria_gpu_finita(log):
+            cmd = [*cmd[:-1], "-d", "cpu", cmd[-1]]
+            continue
+        break
     cartella = outdir / model / src.stem
     nomi = ("vocals", "no_vocals") if two_stems else STEMS4
     out = {n: cartella / f"{n}.wav" for n in nomi if (cartella / f"{n}.wav").is_file()}

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, chatStream } from './api.js'
 import { Modal } from './Dialogs.jsx'
 import Icon from './Icons.jsx'
-import { aiutoComandi, daVista, filtraComandi, leggiComando } from './util.js'
+import { aiutoComandi, daVista, filtraComandi, IMPORT_ACCEPT, leggiComando } from './util.js'
 
 const LIVELLI = [
   { id: 'editor', nome: 'Only the editor',
@@ -316,7 +316,7 @@ export default function Chat({ llm, setLlm, refsSel, docPath }) {
         <button className="icon-btn" title="Attach files: audio, MIDI, lyrics (.txt), images — or drop / paste them here"
           onClick={() => fileRef.current?.click()}><Icon name="clip" /></button>
         <input ref={fileRef} type="file" multiple hidden
-          accept=".wav,.mp3,.flac,.ogg,.aif,.aiff,.m4a,.aac,.opus,.mp4,.mov,.mkv,.webm,.mid,.midi,.txt,.md,.lrc,.srt,.json,.csv,.png,.jpg,.jpeg,.webp,.gif,.pdf"
+          accept={IMPORT_ACCEPT + ",.txt,.md,.lrc,.srt,.json,.csv,.png,.jpg,.jpeg,.webp,.gif,.pdf"}
           onChange={e => { allega(e.target.files); e.target.value = '' }} />
         {vociCmd && <MenuComandi voci={vociCmd} sel={Math.min(selCmd, Math.max(0, vociCmd.length - 1))} onPick={scegliCmd} caricando={caricaCmd} errore={errCmd} />}
         <textarea rows={3} value={text} placeholder="What should the song do? Type / for commands (drop files here to attach them)"

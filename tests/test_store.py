@@ -270,3 +270,10 @@ def test_fix_timing_rimette_la_voce_sul_beat(store, tmp_path):
     with pytest.raises(EditError, match="quantize"):
         store.add_drums(genre="pop", bars=1)
         store.fix_timing(store.project.tracks[-1].clips[0].id)
+
+
+def test_effect_range_error_names_the_unit(store):
+    """delay.tone e' in Hz: un agente che passa 0.5 deve capire perche'."""
+    store.add_track(sound="piano")
+    with pytest.raises(EditError, match=r"delay\.tone=0\.5 out of range \[500, 22050\] Hz"):
+        store.add_effect("Piano", "delay", {"tone": 0.5})

@@ -200,6 +200,9 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .clip-name { position: absolute; left: 4px; top: 1px; font-size: 10px; color: #fff; white-space: nowrap; pointer-events: none; text-shadow: 0 1px 2px #000; z-index: 1; }
 .clip svg { position: absolute; left: 0; top: 8px; pointer-events: none; }
 .mininotes rect { fill: color-mix(in srgb, var(--c) 60%, #fff); }
+.clip-words { position: absolute; left: 0; right: 0; bottom: 3px; height: 16px; pointer-events: none; }
+.clip-words span { position: absolute; bottom: 0; padding-left: 2px; border-left: 1px solid color-mix(in srgb, var(--c) 80%, #fff);
+  font-size: 11px; line-height: 14px; color: #fff; white-space: nowrap; text-shadow: 0 1px 2px #000; }
 .wave path { stroke: color-mix(in srgb, var(--c) 55%, #fff); stroke-width: 1; fill: none; }
 .resize { position: absolute; right: 0; top: 0; width: 7px; height: 100%; cursor: ew-resize; z-index: 2; }
 .resize:hover { background: #ffffff33; }
@@ -489,6 +492,9 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .in-meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #4fd18b 0 70%, #e8d44d 85%, #ff6464); }
 .in-meter b { position: absolute; right: 0; top: 0; bottom: 0; width: 6px; background: #3a1d1d; }
 .in-meter b.on { background: #ff4040; }
+.in-meter u { position: absolute; top: 0; bottom: 0; width: 1px; background: #fff; opacity: .55; }
+.in-gain { width: 80px; }
+.in-gain-db { min-width: 52px; font-variant-numeric: tabular-nums; }
 .arm, .ms.arm { font-weight: 700; color: var(--dim); }
 .arm.on, .ms.arm.on { background: #c0392b; border-color: #ff6464; color: #fff; }
 .rec-big { gap: 7px; font-weight: 600; padding: 4px 14px !important; }
@@ -538,13 +544,27 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .lyrics-pane .next pre { font-size: 15px; }
 /* gobbo karaoke: la riga corrente si colora da sinistra a tempo (--p, aggiornata a ogni frame) */
 .karaoke { max-width: none; display: flex; flex-direction: column; justify-content: center; min-height: 100%; text-align: center; gap: 6px; }
-.karaoke .k-head { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
-.karaoke .k-count { margin-left: 10px; color: #ff6464; font-size: 16px; }
-.karaoke .k-prev { font-size: 15px; color: var(--dim); opacity: .5; }
-.karaoke .k-line { --p: 0%; font: 700 clamp(22px, 3.2vw, 38px)/1.25 system-ui, sans-serif; min-height: 1.3em;
+.karaoke .k-head { font-size: calc(11px * var(--ks, 1)); text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+.karaoke .k-count { margin-left: 10px; color: #ff6464; font-size: calc(16px * var(--ks, 1)); }
+.karaoke .k-prev { font-size: calc(15px * var(--ks, 1)); color: var(--dim); opacity: .5; }
+.karaoke .k-line { --p: 0%; font: 700 calc(clamp(22px, 3.2vw, 38px) * var(--ks, 1))/1.25 system-ui, sans-serif; min-height: 1.3em;
   background: linear-gradient(90deg, var(--accent) var(--p), #fff var(--p)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.karaoke .k-wait { color: var(--dim); font-weight: 400; font-size: 18px; -webkit-text-fill-color: var(--dim); }
-.karaoke .k-next { font-size: 18px; color: #fff; opacity: .55; }
+.karaoke .k-wait { color: var(--dim); font-weight: 400; font-size: calc(18px * var(--ks, 1)); -webkit-text-fill-color: var(--dim); }
+.karaoke .k-next { font-size: calc(18px * var(--ks, 1)); color: #fff; opacity: .55; }
+.karaoke .k-words { background: none; color: #fff; }
+.karaoke .k-words span { margin: 0 .14em; color: #fff; }
+.karaoke .k-words span.done { color: var(--accent); }
+.karaoke .k-words span.now { --p: 0%; background: linear-gradient(90deg, var(--accent) var(--p), #fff var(--p));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.k-tools { display: flex; align-items: center; gap: 6px; justify-content: center; flex-wrap: wrap; margin-bottom: 6px; }
+.k-tools .hint { max-width: 420px; }
+.k-size { display: inline-flex; gap: 2px; }
+.k-size button { padding: 2px 7px; font-size: 12px; }
+.k-size .k-size-val { min-width: 46px; font-variant-numeric: tabular-nums; }
+.k-tools button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.k-paste { display: flex; flex-direction: column; gap: 6px; align-items: stretch; max-width: 640px; margin: 0 auto 8px; width: 100%; }
+.k-paste textarea { font: 14px/1.4 system-ui, sans-serif; resize: vertical; }
+.k-paste button { align-self: flex-end; }
 .fix-timing { display: inline-flex; align-items: center; gap: 4px; }
 .fix-timing select { padding: 2px 4px; }
 

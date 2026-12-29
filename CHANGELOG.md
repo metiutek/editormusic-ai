@@ -27,6 +27,13 @@
 - **Effetto `amp`**: preamplificatore a valvole, toni e cassa microfonata per chitarra e basso, con quattro
   catene pronte, piu' una per le batterie registrate.
 - `add_drums` su una traccia con un kit registrato non lo sostituisce piu' con uno sintetico.
+- **Testo a tempo per chi registra** (`lyrics_guide`): ogni sillaba su una traccia guida muta, rap o cantato; timeline
+  e gobbo karaoke mostrano le parole mentre la canzone suona. Il report segnala le righe troppo fitte.
+- **Livello del microfono**: guadagno d'ingresso e pulsante **Set level** (si canta forte per 4 s, i picchi vanno a -8 dBFS).
+- **Import dai video** (mp4, mov, mkv, webm, avi...): medit ne tiene solo l'audio; un video muto lo dice chiaramente.
+- Separazione delle tracce (UVR e Demucs): se la GPU non ha memoria si rifa' sulla CPU invece di fallire.
+- Le copie in cartelle temporanee non finiscono piu' fra le canzoni recenti; gli errori degli strumenti MCP
+  arrivano all'agente col loro messaggio.
 - **Nuovo promo, pagina e README**: video con una traccia house scritta da medit e cinque canzoni generate
   con ACE-Step, sei canzoni diverse in sei generi da ascoltare sul sito, configurazione per Codex e VS Code, numero degli strumenti MCP coerente ovunque.
 - **`medit update`** (o `medit upgrade`): con l'installazione dalla repo scarica le novita' e ricompila

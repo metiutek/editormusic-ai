@@ -32,7 +32,7 @@ from . import __version__, ace, ai, audio_io, cloud, comandi, comfy, conversazio
 from . import canto, progetti, raccolte, vst
 from . import chat as chat_mod
 from . import effects as fx
-from .model import AUDIO_EXTS, MEDIA_EXTS, MIDI_EXTS, Project
+from .model import AUDIO_EXTS, MEDIA_EXTS, MIDI_EXTS, VIDEO_EXTS, Project
 from .store import EditError, Store
 
 PORTA = 8780
@@ -56,7 +56,7 @@ OPS = {
     "copy_bars", "insert_bars", "delete_bars", "remove_asset",
     "add_notes", "set_notes", "remove_notes", "edit_notes", "transpose", "quantize", "humanize", "perform", "fit_to_scale",
     "fix_timing",
-    "add_chords", "add_bassline", "add_arpeggio", "add_melody", "add_drums", "sing",
+    "add_chords", "add_bassline", "add_arpeggio", "add_melody", "add_drums", "sing", "lyrics_guide",
     "add_section", "set_section", "remove_section", "structure",
     "add_effect", "update_effect", "remove_effect", "move_effect", "apply_chain", "save_chain", "set_master",
     "set_automation", "clear_automation", "balance_mix", "auto_master", "import_midi",
@@ -753,7 +753,8 @@ def browse(path: str | None = None) -> dict:
             if f.is_dir():
                 voci.append({"name": f.name, "path": str(f), "dir": True})
             elif ext in MEDIA_EXTS or ext in MIDI_EXTS or ext == ".json":
-                kind = "doc" if ext == ".json" else "midi" if ext in MIDI_EXTS else "audio"
+                kind = ("doc" if ext == ".json" else "midi" if ext in MIDI_EXTS
+                        else "video" if ext in VIDEO_EXTS else "audio")
                 voci.append({"name": f.name, "path": str(f), "dir": False, "kind": kind})
     except OSError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -800,8 +801,14 @@ async def upload(files: list[UploadFile] = File(...), bar: str = Form("1"), trac
             shutil.copyfileobj(f.file, out)
         salvati.append(str(target))
     if not salvati:
-        raise HTTPException(400, "no audio or MIDI files in the upload")
-    return await asyncio.to_thread(importa, ImportBody(paths=salvati, bar=float(bar or 1), track=track or None))
+        raise HTTPException(400, "no audio, video or MIDI files in the upload")
+    try:
+        return await asyncio.to_thread(importa, ImportBody(paths=salvati, bar=float(bar or 1), track=track or None))
+    finally:
+        # di un video resta solo il WAV estratto: la copia caricata (anche gigabyte) non serve piu'
+        for s in salvati:
+            if Path(s).suffix.lower() in VIDEO_EXTS:
+                Path(s).unlink(missing_ok=True)
 
 
 @app.post("/api/record")

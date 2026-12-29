@@ -129,6 +129,14 @@ legati, vibrato sulle note lunghe, respiri, dinamica). Spendi il minimo:
 - Resta nell'estensione della voce (low/high dello strumento, male voice
   C3-G4): il ritornello piu' in alto della strofa.
 
+== TESTO DA REGISTRARE (lyrics_guide) ==
+Se l'utente vuole registrare LUI un testo (rap o canto), non cantarlo: lyrics_guide
+mette ogni sillaba a tempo su una traccia guida muta "Lyrics"; timeline e gobbo
+karaoke mostrano le parole mentre suona. text con "[Strofa]" manda le righe nella
+sezione con quel nome; senza text usa i testi delle sezioni. style rap = flow in
+semicrome con le toniche sui tempi; sing = melodia sugli accordi. Il report dice
+le righe troppo fitte: spezzale o dagli piu' battute (line_bars).
+
 == IA GENERATIVA ==
 ai_status dice cosa c'e' qui (ComfyUI con ACE-Step / Stable Audio, ACE-Step
 installato da medit, Demucs, Applio, servizi in rete): chiedilo prima di
@@ -312,12 +320,19 @@ async def _off(fn, *args, **kwargs):
             except Exception:  # noqa: BLE001
                 return
 
+    errore: list[Exception] = []
     async with anyio.create_task_group() as tg:
         tg.start_soon(battito)
         try:
             esito.append(await anyio.to_thread.run_sync(lambda: fn(*args, **kwargs)))
+        except Exception as exc:  # noqa: BLE001
+            # fuori dal task group, se no arriva come ExceptionGroup: un EditError diventava
+            # "unexpected exception" e l'agente non ne leggeva il messaggio
+            errore.append(exc)
         finally:
             tg.cancel_scope.cancel()
+    if errore:
+        raise errore[0]
     return esito[0]
 
 
@@ -602,7 +617,8 @@ def add_clip(track: str, bar: float = 1, bars: float | None = None, name: str | 
 async def add_audio(path: str | None = None, asset: str | None = None, track: str | None = None, bar: float = 1,
                     bars: float | None = None, name: str | None = None, offset: float = 0.0,
                     adopt_tempo: bool = False, project: str | None = None) -> dict:
-    """Put an audio file (wav, mp3, flac, ogg, aiff; m4a/video with ffmpeg) on an audio track (new if
+    """Put an audio file (wav, mp3, flac, ogg, aiff; m4a and video files - mp4, mov, mkv, webm, avi... - with
+    ffmpeg: only their audio is extracted) on an audio track (new if
     track is omitted) at bar. BPM and key are detected. offset = seconds to skip in the file; bars trims
     it. adopt_tempo=true sets the song BPM (and key if empty) to the file's: to build on top of a beat."""
     s = _store(project)
@@ -853,6 +869,21 @@ def sing(text: str | None = None, track: str | None = None, voice: str | None = 
     voice, female voice, soft male voice, soft female voice); track omitted = the song's voice track (made if
     missing). The report lists only what is off (syllable/note count, range, clashes with the chords)."""
     return _store(project).sing(text, track, voice, language, engine, bar, bars, seed)
+
+
+@_strumento()
+def lyrics_guide(text: str | None = None, bar: float | None = None, bars: float | None = None, style: str = "rap",
+                 line_bars: float | None = None, language: str | None = None, seed: int = 0,
+                 project: str | None = None) -> dict:
+    """Lyrics on the timeline, in time, for the USER to record them (karaoke): every syllable on a note of a muted
+    guide track "Lyrics"; the timeline and the karaoke (Lyrics tab of an audio track) show each word as it plays.
+    text = the lyrics, one line per line of the song: "[Verse 1]" / "[Chorus]" sends the lines after it into the
+    section with that name (Strofa/Ritornello work too), "9 | line" pins a line to bar 9, the other lines share
+    their section (or 1 bar each, 2 if long, from bar; line_bars forces it). text omitted = the lyrics of the
+    sections (bar/bars limit the range). style rap = spoken flow on a 16th grid (8ths when sparse), stressed
+    syllables and the rhyme on the beats; sing = a melody on the chords. Running it again replaces the guide in the
+    range it covers. The report lists lines too crowded to say in their space."""
+    return _store(project).lyrics_guide(text, bar, bars, style, line_bars, language, seed)
 
 
 @_strumento()

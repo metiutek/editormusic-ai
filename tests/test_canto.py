@@ -517,3 +517,75 @@ def test_rap_col_timbro_niente_modello_di_intonazione(monkeypatch):
     par = synth.merged("voice", presets.SOUNDS["rap voice"]["params"] | {"engine": "diffsinger"})
     diffsinger.motore(canto.partitura(ev, par, "it"), par, 22050)
     assert w.job["pitch_model"] is False and chiamate == [-12]   # l'ottava la decide il parlato (Si2)
+
+
+# ---- testo a tempo per registrare (lyrics_guide) --------------------------
+
+def test_flow_toniche_sui_tempi_e_parole_attaccate():
+    syl = canto.sillaba_testo("cammino da solo nella notte")
+    note, g = canto.flow(syl, 4.0, 0.0, 4.0, 50)
+    assert g == 0.25                                  # 10 sillabe in una battuta: semicrome
+    vere = [n for n in note if n.pitch is not None]
+    assert len(vere) == len(syl) and all(n.pitch == 50 for n in vere)
+    t, inizi = 0.0, []
+    for n in note:
+        if n.pitch is not None:
+            inizi.append(t)
+        t += n.length
+    assert t <= 4.0 + 1e-6 and all(b - a >= g - 1e-6 for a, b in zip(inizi, inizi[1:]))
+    # le toniche cadono sui tempi, la rima (l'ultima tonica, "not-te") compresa
+    toniche = [a for a, s in zip(inizi, syl) if s.accento]
+    assert all(abs(a % 1.0) < 1e-6 for a in toniche) and toniche[-1] == inizi[-2]
+    # dentro una parola niente buchi: "cam-mi-no" di fila
+    assert inizi[1] - inizi[0] == g and inizi[2] - inizi[1] == g
+
+
+def test_flow_righe_fitte_e_rade():
+    poche = canto.sillaba_testo("vai via")
+    assert canto.flow(poche, 4.0)[1] == 0.5           # poche sillabe: crome
+    tante = canto.sillaba_testo("sopra la citta che dorme corro veloce senza fermarmi mai piu")
+    note, g = canto.flow(tante, 4.0)
+    assert g < 0.25 and sum(n.length for n in note) <= 4.0 + 1e-6
+
+
+def test_lyrics_guide_dalle_sezioni(store):
+    _base(store)
+    passi = len(store._undo)
+    r = store.lyrics_guide()
+    assert len(store._undo) == passi + 1
+    t = store.project.track(r["track_id"])
+    assert t.role == "lyrics" and t.mute and t.instrument.params["engine"] == "guide"
+    assert r["lines"] == 4 and r["report"] == ["ok"]
+    # una riga per due battute (2 righe in 4 battute), il testo intero nel nome della clip
+    assert [store._bar(c.start) for c in t.clips][0] == 1
+    assert [c.name for c in t.clips] == ["sotto il cielo nero", "cammino da solo", "e la notte mi parla", "di te"]
+    assert [n.lyric for n in t.clips[0].notes] == ["sot", "to", "il", "cie", "lo", "ne", "ro"]
+    assert all(store._bar(c.start) >= 5 for c in t.clips[2:])
+    # sing non canta sulla guida: fa la sua traccia
+    s = store.sing()
+    assert s["track_id"] != t.id
+
+
+def test_lyrics_guide_testo_con_intestazioni(store):
+    _base(store)
+    r = store.lyrics_guide("[Ritornello]\nnella notte\n[Strofa]\nio corro\nda solo\n\n7 | ultima riga")
+    t = store.project.track(r["track_id"])
+    righe = {c.name: store._bar(c.start) for c in t.clips}
+    assert righe["nella notte"] == 5 and righe["io corro"] == 1 and righe["da solo"] == 3
+    assert righe["ultima riga"] == 7
+    # di nuovo: la guida si riscrive, non si raddoppia
+    store.lyrics_guide("[Ritornello]\nnella notte")
+    assert sum(c.name == "nella notte" for c in t.clips) == 1
+
+
+def test_lyrics_guide_righe_libere_e_troppo_fitte(store):
+    r = store.lyrics_guide("prima riga\nseconda riga\n"
+                           "sopra la citta che dorme corro veloce senza fermarmi mai piu", bar=3)
+    t = store.project.track(r["track_id"])
+    assert [store._bar(c.start) for c in t.clips] == [3, 4, 5]
+    assert "crowded" in " ".join(r["report"]) or r["report"] == ["ok"]
+    r = store.lyrics_guide("uno due tre quattro cinque sei sette otto nove dieci undici dodici tredici quattordici "
+                           "quindici sedici diciassette", bar=1, line_bars=1)
+    assert "crowded" in r["report"][0]
+    with pytest.raises(EditError, match="style"):
+        store.lyrics_guide("ciao", style="opera")

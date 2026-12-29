@@ -79,10 +79,14 @@ def _ffmpeg_decode(p: Path, sr: int | None) -> tuple[np.ndarray, int]:
     if not exe:
         raise AudioError(f"cannot read {p.name}: this format needs ffmpeg (install it, or convert the file to WAV/FLAC/MP3)")
     sr = sr or 44100
-    cmd = [exe, "-v", "error", "-i", str(p), "-vn", "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"]
-    r = subprocess.run(cmd, capture_output=True, timeout=600)
+    # 0:a:0 = la prima traccia audio: un video senza audio fallisce con un messaggio chiaro
+    cmd = [exe, "-v", "error", "-i", str(p), "-map", "0:a:0", "-vn", "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"]
+    r = subprocess.run(cmd, capture_output=True, timeout=1800)
     if r.returncode != 0:
-        raise AudioError(f"ffmpeg could not read {p.name}: {r.stderr.decode(errors='replace')[-300:]}")
+        err = r.stderr.decode(errors="replace")
+        if "matches no streams" in err:
+            raise AudioError(f"{p.name} has no audio track")
+        raise AudioError(f"ffmpeg could not read {p.name}: {err[-300:]}")
     x = np.frombuffer(r.stdout, dtype=np.float32).reshape(-1, 2).T.copy()
     return x, sr
 

@@ -71,6 +71,8 @@ backend/medit/
   voce.py        Applio/RVC da riga di comando (tutte le opzioni di infer) + la sua interfaccia avviata da medit
   trascrivi.py   audio -> note: YIN per le melodie, attacchi per banda per il beatbox
   allinea.py     un take fuori tempo sul beat (fix_timing): attacchi delle sillabe, griglia, WSOLA con mappa dei tempi
+                 (il contrario, il testo a tempo prima di registrare: Store.lyrics_guide + canto.flow, traccia guida
+                 muta con ruolo ``lyrics`` che timeline e gobbo mostrano parola per parola, util.righeGuida)
   store.py       tutte le modifiche + undo/redo + salvataggio atomico + versioni
   progetti.py    le canzoni come file: recenti, rinomina, duplica, sposta, cestino (chat, versioni e _assets
                  viaggiano con la canzone; gli asset la seguono con Store.trasloca)

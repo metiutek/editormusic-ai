@@ -18,7 +18,7 @@ import { Recorder, encodeWav, trimStart } from './recorder.js'
 import Splitter, { useSize } from './Splitter.jsx'
 import Versions from './Versions.jsx'
 import { Live } from './Widgets.jsx'
-import { fmtPos, fmtTime } from './util.js'
+import { fmtPos, fmtTime, isVideo } from './util.js'
 
 // a destra l'agente; la traccia selezionata si lavora nel pannello in basso (Dock)
 const TABS = [['chat', 'Assistant'], ['ai', 'AI tools'], ['compose', 'Compose'], ['versions', 'Versions']]
@@ -255,16 +255,19 @@ export default function App() {
     try { setSt(await api('/api/project/save', { body: {} })) } catch (e) { setErr(e.message) }
   }
 
-  // file trascinati sulla finestra: audio e MIDI alla battuta del cursore
-  const onDrop = async e => {
-    e.preventDefault()
-    if (!e.dataTransfer.files.length) return
+  // file dal computer (trascinati o scelti): audio, MIDI e video (se ne estrae l'audio) alla battuta del cursore
+  const carica = async files => {
+    if (!files.length) return
     const fd = new FormData()
-    for (const f of e.dataTransfer.files) fd.append('files', f)
+    for (const f of files) fd.append('files', f)
     fd.append('bar', String(nowBar()))
-    setBusy('importing…')
+    setBusy([...files].some(f => isVideo(f.name)) ? 'extracting audio from video…' : 'importing…')
     try { setSt(await api('/api/upload', { body: fd })) } catch (x) { setErr(x.message) }
     setBusy('')
+  }
+  const onDrop = e => {
+    e.preventDefault()
+    carica(e.dataTransfer.files)
   }
 
   const selectedTrack = useMemo(() => project?.tracks.find(t => t.id === (sel?.track || sel?.id)) || null, [project, sel])
@@ -444,7 +447,8 @@ export default function App() {
       {dialog === 'open' && <Browse mode="open" home={catalog.home} onClose={() => setDialog(null)}
         onPick={async ([p]) => { setBusy('opening…'); try { aperta(await api('/api/project/open', { body: { path: p } })) } catch (e) { setErr(e.message) } setBusy('') }} />}
       {dialog === 'import' && <Browse mode="import" home={catalog.home} onClose={() => setDialog(null)}
-        onPick={async paths => { setDialog(null); setBusy('importing…'); try { setSt(await api('/api/import', { body: { paths, bar: nowBar() } })) } catch (e) { setErr(e.message) } setBusy('') }} />}
+        onUpload={files => { setDialog(null); carica(files) }}
+        onPick={async paths => { setDialog(null); setBusy(paths.some(isVideo) ? 'extracting audio from video…' : 'importing…'); try { setSt(await api('/api/import', { body: { paths, bar: nowBar() } })) } catch (e) { setErr(e.message) } setBusy('') }} />}
       {dialog === 'export' && <Export project={project} home={catalog.home} path={st.path} onClose={() => setDialog(null)}
         onDone={r => { setDialog({ done: r }) }} />}
       {dialog?.done && <Modal title="Exported" onClose={() => setDialog(null)}>

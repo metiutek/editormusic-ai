@@ -517,6 +517,98 @@ def componi(sillabe: list[Sillaba], span: float, accordi, scala: list[int], bass
     return out
 
 
+def griglia_flow(n: int, span: float) -> float:
+    """Il passo del flow per ``n`` sillabe in ``span`` beat: crome se c'e' spazio largo,
+    semicrome (il rap), sestine se e' fitto, se no tutte uguali e stipate."""
+    for g, quanto in ((0.5, 0.75), (0.25, 1.0), (1 / 6, 1.0)):
+        if n <= int(span / g + 1e-6) * quanto:
+            return g
+    return span / max(1, n)
+
+
+def flow(sillabe: list[Sillaba], span: float, inizio: float = 0.0, bpb: float = 4.0, pitch: int = 52
+         ) -> tuple[list[NotaCanto], float]:
+    """Il ritmo di una riga rappata, senza melodia: ogni sillaba su un passo della griglia
+    (``griglia_flow``), le toniche sui tempi, l'ultima (la rima) su un tempo forte, niente buchi
+    dentro una parola, la riga che parte presto nel suo spazio. ``inizio`` = beat assoluto della
+    riga (i tempi forti si contano da li'). Restituisce le note (tutte ``pitch``, pause ``r``) e il
+    passo usato."""
+    unita: list[tuple[bool, bool]] = []          # (tonica, attaccata alla prima: stessa parola)
+    for s in sillabe:
+        unita.append((s.accento, not s.inizio_parola))
+        unita.extend((False, True) for _ in range(s.extra))
+    n = len(unita)
+    if n == 0:
+        return [], 0.25
+    g = griglia_flow(n, span)
+    S = max(n, int(span / g + 1e-6))
+
+    def peso(p: int) -> float:
+        t = (inizio + p * g) % bpb
+        if abs(t) < 1e-6 or abs(t - bpb) < 1e-6:
+            return 3.0
+        f = t % 1.0
+        if f < 1e-6 or f > 1 - 1e-6:
+            return 2.0
+        return 1.0 if abs(f - 0.5) < 1e-6 else 0.0
+
+    pesi = [peso(p) for p in range(S)]
+    MAXBUCO = 6
+    NEG = -1e9
+    # programmazione dinamica: best[i][p] = punteggio migliore con l'unita' i al passo p
+    best = [[NEG] * S for _ in range(n)]
+    da = [[-1] * S for _ in range(n)]
+
+    # la rima: l'ultima tonica della riga (o l'ultima sillaba) su un tempo forte
+    rima = max((i for i, u in enumerate(unita) if u[0]), default=n - 1)
+
+    def merito(i: int, p: int) -> float:
+        tonica = unita[i][0]
+        v = pesi[p] * (1.0 if tonica else -0.4)
+        if i == rima:
+            v += 1.5 * pesi[p]
+        return v
+
+    for p in range(S - n + 1):
+        best[0][p] = merito(0, p) - 0.25 * p
+    for i in range(1, n):
+        dentro = unita[i][1]
+        for p in range(i, S - (n - 1 - i)):
+            m = NEG
+            for q in range(max(i - 1, p - 1 - MAXBUCO), p):
+                if best[i - 1][q] <= NEG:
+                    continue
+                buco = p - q - 1
+                v = best[i - 1][q] - buco * (1.5 if dentro else 0.4)
+                if v > m:
+                    m, da[i][p] = v, q
+            if m > NEG:
+                best[i][p] = m + merito(i, p)
+    fine = max(range(S), key=lambda p: best[n - 1][p])
+    if best[n - 1][fine] <= NEG:             # piu' sillabe che passi: tutte di fila
+        pos = list(range(n))
+    else:
+        pos = [fine]
+        for i in range(n - 1, 0, -1):
+            pos.append(da[i][pos[-1]])
+        pos.reverse()
+    note: list[NotaCanto] = []
+    t = 0.0
+    for i, p in enumerate(pos):
+        a = p * g
+        if a > t + 1e-6:
+            note.append(NotaCanto(None, round(a - t, 9), ""))
+        prossimo = pos[i + 1] * g if i + 1 < n else span
+        if i + 1 < n and unita[i + 1][1]:
+            durata = prossimo - a                # dentro la parola: fino alla sillaba dopo
+        else:
+            durata = min(prossimo - a, max(g, 0.5 if i + 1 < n else 1.0))
+        durata = max(min(g, span - a), durata)
+        note.append(NotaCanto(int(pitch), round(durata, 9), ""))
+        t = a + durata
+    return note, g
+
+
 # --------------------------------------------------------------------------
 # frase -> note di una clip
 # --------------------------------------------------------------------------

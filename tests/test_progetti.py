@@ -76,6 +76,22 @@ def test_recenti(tmp_path):
     assert [r["name"] for r in progetti.recenti()] == ["A"]
 
 
+def test_recenti_senza_copie_temporanee(tmp_path, monkeypatch):
+    # una copia nella cartella temporanea del sistema (un benchmark, una prova) non e' una canzone
+    # dell'utente: prima la stessa canzone compariva quattro volte nei recenti
+    casa, tmp = tmp_path / "casa", tmp_path / "tmp"
+    monkeypatch.setenv("MEDIT_HOME", str(casa))
+    monkeypatch.setattr(progetti.tempfile, "gettempdir", lambda: str(tmp))
+    vera = _canzone(tmp_path / "musica", "Vera")
+    copia = _canzone(tmp / "tmpab12", "Vera")
+    progetti.ricorda_recente(vera.path)
+    progetti.ricorda_recente(copia.path)
+    assert [r["path"] for r in progetti.recenti()] == [vera.path]
+    # e quelle gia' finite nei recenti non si mostrano
+    (casa / "recenti.json").write_text(json.dumps([{"path": copia.path}, {"path": vera.path}]), encoding="utf-8")
+    assert [r["path"] for r in progetti.recenti()] == [vera.path]
+
+
 def test_rinomina_porta_i_file_e_il_suono(tmp_path):
     s = _canzone(tmp_path / "d")
     prima = _suona(s.path)

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -208,11 +209,20 @@ def _scrivi_recenti(voci: list[dict]) -> None:
     os.replace(tmp, f)
 
 
+def _temporaneo(p: Path) -> bool:
+    """Una copia nella cartella temporanea del sistema (prove, benchmark, export): non e' una canzone
+    dell'utente. Se anche la casa di medit sta li' (i test), vale come le altre."""
+    tmp = Path(tempfile.gettempdir()).resolve()
+    return p.is_relative_to(tmp) and not _home().resolve().is_relative_to(tmp)
+
+
 def ricorda_recente(path: str | None) -> None:
-    """La canzone aperta, creata o salvata va in cima ai recenti."""
+    """La canzone aperta, creata o salvata va in cima ai recenti (non le copie temporanee)."""
     if not path:
         return
     p = str(Path(path).resolve())
+    if _temporaneo(Path(p)):
+        return
     with _lock:
         voci = [v for v in _letti() if v["path"] != p]
         _scrivi_recenti([{"path": p, "opened": time.time()}, *voci])
@@ -241,6 +251,8 @@ def recenti() -> list[dict]:
     out = []
     for v in _letti():
         f = Path(v["path"])
+        if _temporaneo(f):
+            continue
         info = raccolte.e_canzone(f) if f.is_file() else None
         if info is None:
             continue

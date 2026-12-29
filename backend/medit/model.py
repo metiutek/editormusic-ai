@@ -25,7 +25,9 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 
 AUDIO_EXTS = {".wav", ".flac", ".ogg", ".mp3", ".aif", ".aiff", ".m4a", ".aac", ".opus", ".wma"}
 # contenitori video: se c'e' ffmpeg se ne prende l'audio
-MEDIA_EXTS = AUDIO_EXTS | {".mp4", ".mkv", ".mov", ".webm", ".avi"}
+VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".wmv", ".flv", ".3gp", ".mpg", ".mpeg", ".ts",
+              ".mts", ".m2ts", ".ogv", ".vob"}
+MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS
 MIDI_EXTS = {".mid", ".midi"}
 
 TRACK_KINDS = ("midi", "audio", "bus")

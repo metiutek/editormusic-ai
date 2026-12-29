@@ -137,6 +137,25 @@ def test_le_clip_nel_riepilogo_stanno_in_una_riga(song):
     assert t["clips"] == [f'{c.id} "{c.name}" bar 1 +4 bars, {len(c.notes)} notes ' + song.clip_view(c)["range"]]
 
 
+def test_long_tool_errors_reach_the_agent_with_their_message():
+    """Un EditError dentro _off (con i battiti di progresso) non deve arrivare come ExceptionGroup."""
+    from medit.store import EditError
+
+    class Ctx:
+        async def report_progress(self, *a):
+            pass
+
+    def lavoro():
+        raise EditError("UVR separation failed: CUDA error: out of memory")
+
+    async def prova():
+        ms._CTX.set(Ctx())
+        await ms._off(lavoro)
+
+    with pytest.raises(EditError, match="out of memory"):
+        asyncio.run(prova())
+
+
 def test_istruzioni_strumenti_veri():
     """Le parti acustiche vanno sui suoni campionati, quelle elettroniche restano synth."""
     testo = " ".join(ms.ISTRUZIONI.split())

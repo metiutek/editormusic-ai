@@ -1,6 +1,7 @@
 // Funzioni pure della UI, senza browser: node test-util.mjs
 import assert from 'node:assert/strict'
-import { barToBeat, beatToBar, clipAt, daVista, fmtPos, fmtTime, isBlack, noteAt, notesFromList, notesToList, parsePitch, pitchName, rangeFor, righeKaraoke, rigaAl, scalePcs, snap } from './src/util.js'
+import { guadagnoPerPicco, GUADAGNO_MAX_DB, GUADAGNO_MIN_DB } from './src/recorder.js'
+import { barToBeat, beatToBar, clipAt, daVista, fmtPos, fmtTime, isBlack, noteAt, notesFromList, notesToList, paroleClip, parolaAl, parsePitch, pitchName, rangeFor, righeGuida, righeKaraoke, rigaAl, scalePcs, snap } from './src/util.js'
 
 assert.equal(pitchName(60), 'C4')
 assert.equal(pitchName(61), 'C#4')
@@ -69,3 +70,37 @@ console.log('util ok')
   assert.equal(rigaAl(r, 14).next, -1)
 }
 console.log('karaoke ok')
+
+// testo a tempo: le sillabe delle note tornano parole (nome della clip), con i loro tempi
+{
+  const nl = (...s) => s.map(([l, a, d]) => ['D3', a, d, 96, l])
+  const clip = { bar: 3, bars: 1, name: 'Sot-to_il cielo, città', note_list: nl(['sot', 0, .25], ['to_il', .25, .25], ['cie', 1, .25],
+    ['lo', 1.25, .5], ['cit', 2, .25], ['tà', 2.25, .5], ['-', 2.75, .5]) }
+  assert.deepEqual(paroleClip(clip).map(w => [w.text, w.start, w.end]),
+    [['Sotto il', 0, .5], ['cielo,', 1, 1.75], ['città', 2, 3.25]])
+  // sillabe cambiate a mano: si mostrano le sillabe
+  assert.deepEqual(paroleClip({ ...clip, name: 'altro testo' }).map(w => w.text), ['sot', 'to', 'il', 'cie', 'lo', 'cit', 'tà'])
+  const project = { time_sig: [4, 4], sections: [{ name: 'verse', bar: 1, bars: 8 }],
+    tracks: [{ kind: 'midi', role: 'lyrics', clips: [clip, { bar: 5, bars: 1, name: 'ciao', note_list: nl(['cia', 0, 1], ['o', 1, 1]) }] },
+      { kind: 'midi', role: 'vocal', clips: [{ bar: 1, bars: 1, name: 'no', note_list: nl(['no', 0, 1]) }] }]}
+  const r = righeGuida(project)
+  assert.deepEqual(r.map(x => [x.bar0, x.text, x.section]), [[3, 'Sotto il cielo, città', 'verse'], [5, 'ciao', 'verse']])
+  assert.equal(r[0].bar1, 4.8125)            // resta una battuta dopo l'ultima parola (la prossima e' piu' in la')
+  assert.equal(rigaAl(r, 3.3).i, 0)
+  assert.deepEqual(parolaAl(r[0].words, 3.3), { w: 1, progress: (3.3 - 3.25) / (3.4375 - 3.25) })
+  assert.equal(parolaAl(r[0].words, 2.9).w, -1)
+}
+
+// livello d'ingresso: i picchi finiscono a -8 dBFS, con limiti e casi estremi
+{
+  const db = g => 20 * Math.log10(g)
+  const g = guadagnoPerPicco(0.1)                       // -20 dBFS -> +12 dB
+  assert.ok(Math.abs(db(g.gain) - 12) < 0.05 && !g.clipped)
+  assert.ok(Math.abs(db(guadagnoPerPicco(0.8).gain) + 6.06) < 0.05)   // troppo forte: abbassa
+  assert.ok(Math.abs(db(guadagnoPerPicco(0.003).gain) - GUADAGNO_MAX_DB) < 0.05)  // -50 dBFS: tetto
+  assert.equal(guadagnoPerPicco(0.0001).gain, null)    // silenzio: non decide
+  assert.equal(guadagnoPerPicco(0).gain, null)
+  assert.ok(guadagnoPerPicco(1).clipped)                // satura gia' all'ingresso
+  assert.ok(db(guadagnoPerPicco(1).gain) >= GUADAGNO_MIN_DB)
+}
+console.log('testo a tempo ok')
