@@ -942,8 +942,10 @@ def render_window(project: Project, base_dir: str | None, start: int, length: in
             if m > 0:
                 out[:, :m] = mix[:, start:start + m]
             return out
-    pre = min(start, int(PREROLL_S * sr))
-    a, n = start - pre, pre + length
+    # inviluppi e filtri mobili lavorano a blocchi: si parte sulla stessa griglia del render completo
+    a = max(0, start - int(PREROLL_S * sr)) // 1024 * 1024
+    pre = start - a
+    n = pre + length
     x = np.zeros((2, n), dtype=np.float64)
     ingressi: dict[str, np.ndarray] = {}
 

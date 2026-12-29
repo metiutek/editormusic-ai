@@ -67,6 +67,18 @@ def test_wah_a_tempo_resta_a_tempo_anche_a_pezzi():
     assert np.corrcoef(intero[0, meta + 2000:], pezzo[0, 2000:])[0, 1] > 0.99
 
 
+def test_l_ascolto_parte_sulla_griglia_dell_export(store):
+    t = store.add_track("midi", "G", "pluck")["id"]
+    store.add_melody("E3:0.5 G3:0.5 A3:1 B3:1 E4:1 " * 5, t)
+    store.add_effect(t, "wah")
+    store.add_effect(t, "compressor", {"threshold_db": -30.0, "ratio": 6.0})
+    sr = store.project.sample_rate
+    a, n = 4 * sr + 1237, sr
+    pezzo = render.render_window(store.project, None, a, n)
+    intero = render.render(store.project, None)[:, a:a + n]
+    assert np.std(pezzo - intero) < 1e-3 * np.std(intero)
+
+
 # ---- octaver ---------------------------------------------------------------
 
 @pytest.mark.parametrize("modo", ["clean", "analog"])
