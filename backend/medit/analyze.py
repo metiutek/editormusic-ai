@@ -13,7 +13,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.signal import lfilter, resample_poly
 
-from . import campioni, libreria, render, theory
+from . import campioni, libreria, render, theory, vst
 from .model import Project
 
 BANDS = (("sub", 20, 60), ("bass", 60, 250), ("low_mid", 250, 500), ("mid", 500, 2000),
@@ -461,6 +461,14 @@ def review(project: Project, base_dir: str | None, mix: np.ndarray | None = None
                     W.append(_w("out_of_range", f"{len(fuori)} of {len(note)} notes on {t.name!r} are outside the real "
                              f"instrument ({theory.pitch_name(lo)}-{theory.pitch_name(hi)}) and stay silent",
                              "transpose or set_notes", track=t.id))
+    for t, catena in [(t, t.effects) for t in project.tracks] + [(None, project.master.effects)]:
+        for e in catena:
+            if e.type == "vst" and e.enabled and e.params.get("plugin"):
+                try:
+                    vst.prova(e.params["plugin"], e.params.get("settings"))
+                except vst.VstError as exc:
+                    W.append(_w("missing_plugin", f"{t.name if t else 'master'!r} plays without its VST plugin: {exc}",
+                                "install it, or remove_effect", **({"track": t.id} if t else {})))
     for a in project.assets:
         if not render.resolve(a.path, base_dir).is_file():
             W.append(_w("missing_file", f"audio file missing: {a.path}", "add_audio again, or remove the clip", asset=a.id))

@@ -76,6 +76,8 @@ chat = ["anthropic>=0.40"]
 # separazione in stem (voce, batteria, basso, resto): Demucs porta torch, ~2 GB.
 # Gira in un processo a parte; senza, separate_stems dice cosa installare.
 stems = ["demucs>=4.0"]
+# i plugin VST3 dell'utente come effetti: pedalboard (GPL) gira in un processo a parte
+vst = ["pedalboard>=0.9"]
 
 [project.scripts]
 medit = "medit.cli:main"

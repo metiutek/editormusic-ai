@@ -523,6 +523,56 @@ function Generic({ spec, params, knob, commit, view }) {
   )
 }
 
+// ---------------------------------------------------------------- plugin VST3 dell'utente
+
+// una manopola del plugin: si muove subito, parte al rilascio
+function VstParam({ p, value, onCommit }) {
+  const [v, setV] = useState(value)
+  useEffect(() => { setV(value) }, [value])
+  if (p.type === 'bool') return <Toggle on={!!v} label={p.label} onClick={() => onCommit(!v)} />
+  if (p.type === 'choice') return <label className="row"><span className="hint grow ellipsis" title={p.name}>{p.label}</span>
+    <select value={v} onChange={ev => onCommit(ev.target.value)}>{p.choices.map(c => <option key={c}>{c}</option>)}</select></label>
+  const min = p.min ?? (p.unit === 'dB' ? -60 : 0), max = p.max ?? 1
+  const fine = () => { if (v !== value) onCommit(v) }
+  return <label className="row"><span className="hint grow ellipsis" title={p.name}>{p.label}</span>
+    <input type="range" min={min} max={max} step={(max - min) / 200} value={v ?? min} onChange={ev => setV(+ev.target.value)}
+      onPointerUp={fine} onKeyUp={fine} />
+    <span className="hint">{v === null ? 'off' : `${Math.round(v * 100) / 100} ${p.unit}`}</span></label>
+}
+
+function VstPanel({ params, knob, commit, view }) {
+  const [list, setList] = useState(null)
+  const [knobs, setKnobs] = useState([])
+  const [q, setQ] = useState('')
+  const [err, setErr] = useState('')
+  useEffect(() => { api('/api/vst').then(setList).catch(x => setErr(x.message)) }, [])
+  useEffect(() => {
+    setKnobs([]); setErr('')
+    if (!params.plugin) return
+    let vivo = true
+    api(`/api/vst?name=${encodeURIComponent(params.plugin)}`).then(r => vivo && setKnobs(r.params)).catch(x => vivo && setErr(x.message))
+    return () => { vivo = false }
+  }, [params.plugin])
+  const nomi = [...new Set([...(list?.plugins || []), ...(params.plugin ? [params.plugin] : [])])]
+  const visti = knobs.filter(p => !q || p.label.toLowerCase().includes(q.toLowerCase()))
+  return (
+    <div className="fx-body generic">
+      <div className="fx-opts">
+        <select value={params.plugin} onChange={ev => commit({ plugin: ev.target.value })} title="VST3 effects installed on this computer">
+          <option value="">Choose a plugin…</option>{nomi.map(n => <option key={n}>{n}</option>)}</select>
+        {knobs.length > 12 && <input placeholder={`Search ${knobs.length} knobs…`} value={q} onChange={ev => setQ(ev.target.value)} onKeyDown={ev => ev.stopPropagation()} />}
+        {knob('mix')}
+      </div>
+      {list && !list.ready && <p className="hint">VST3 plugins need one free package: run <code>pip install pedalboard</code> and restart medit.</p>}
+      {list?.ready && !list.plugins.length && <p className="hint">No VST3 plugins found on this computer.</p>}
+      {err && <p className="warn">{err}</p>}
+      <div className="vst-knobs">{visti.map(p => <VstParam key={p.name} p={p} value={params.settings?.[p.name] ?? p.value}
+        onCommit={v => commit({ settings: { ...params.settings, [p.name]: v } })} />)}</div>
+      <Stats view={view} />
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- pannello
 
 // "predelay_ms" -> "Predelay": l'unita' e' gia' scritta sotto il valore
@@ -575,7 +625,8 @@ export default function FxPanel({ project, target, index, catalog, run, player, 
   const nome = track ? track.name : 'Master'
   const body = TONO.includes(e.type) ? <EqEditor {...props} />
     : DIN.includes(e.type) ? <DynEditor {...props} />
-      : <Generic {...props} />
+      : e.type === 'vst' ? <VstPanel {...props} />
+        : <Generic {...props} />
   // dentro il pannello traccia: solo l'editor, con nome, descrizione e Reset
   if (embedded) return (
     <div className={'fx-embedded' + (e.enabled === false ? ' bypass' : '')}>
@@ -584,7 +635,7 @@ export default function FxPanel({ project, target, index, catalog, run, player, 
         <span className="hint ellipsis grow">{(catalog || []).find(x => x.name === e.type)?.desc}</span>
         {busy && <span className="hint">measuring…</span>}
         {err && <span className="warn" title={err}>!</span>}
-        <button title="Back to the default settings" onClick={() => commit(Object.fromEntries(Object.entries(spec).map(([k, p]) => [k, p.default])))}>Reset</button>
+        <button title="Back to the default settings" onClick={() => commit(Object.fromEntries(Object.entries(spec).filter(([k]) => k !== 'plugin').map(([k, p]) => [k, p.default])))}>Reset</button>
       </div>
       {body}
     </div>
@@ -602,7 +653,7 @@ export default function FxPanel({ project, target, index, catalog, run, player, 
         <span className="hint ellipsis grow">{(catalog || []).find(x => x.name === e.type)?.desc}</span>
         {busy && <span className="hint">measuring…</span>}
         {err && <span className="warn" title={err}>!</span>}
-        <button title="Back to the default settings" onClick={() => commit(Object.fromEntries(Object.entries(spec).map(([k, p]) => [k, p.default])))}>Reset</button>
+        <button title="Back to the default settings" onClick={() => commit(Object.fromEntries(Object.entries(spec).filter(([k]) => k !== 'plugin').map(([k, p]) => [k, p.default])))}>Reset</button>
         <button className="icon-btn" title="Move left" disabled={index === 0} onClick={() => { run('move_effect', { target, index, to: index - 1 }); onSelect(index - 1) }}><Icon name="up" size={12} /></button>
         <button className="icon-btn" title="Move right" disabled={index === effects.length - 1} onClick={() => { run('move_effect', { target, index, to: index + 1 }); onSelect(index + 1) }}><Icon name="down" size={12} /></button>
         <button className="icon-btn" title="Remove the effect" onClick={() => { run('remove_effect', { target, index }); onClose() }}><Icon name="trash" size={13} /></button>

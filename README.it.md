@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>Chiedi a un'IA di scrivere la tua canzone e guardala lavorare in una DAW vera.</strong><br/>
-  Accordi, beat, bassi, melodie, testi e voce — synth e kit di batteria interni, 32 effetti, mix e
+  Accordi, beat, bassi, melodie, testi e voce — synth e kit di batteria interni, 34 effetti, mix e
   mastering a -14 LUFS. Funziona con <b>Claude Code, Cursor, Codex</b> e qualunque client MCP.
   Gratis, locale, MIT.
 </p>
@@ -155,8 +155,9 @@ La skill integrata `medit-music` guida i modelli MCP e della chat nella scrittur
 | **Musicisti, non griglie** | `perform` suona le note scritte come un musicista: batteristi con due mani e note fantasma, accordi diteggiati sulle sei corde con pennate su e giu', rullate di hi-hat trap, basso che scivola, pedale del piano, archi che respirano. Amplificatori per chitarra e basso con la cassa microfonata |
 | **Note che si muovono** | Una nota lunga non e' una linea piatta: sugli strumenti veri si gonfia e si spegne (`dyn`: `<`, `>`, `<>` o una tua curva in dB), passando dalla registrazione piano a quella forte. `perform` da' forma alle frasi intere di archi e fiati |
 | **Da un giro a una canzone** | `arrange` trasforma un giro completo in intro, strofe, ritornelli e finale: strofe piu' vuote, ritornelli pieni, fill, stacchi e crescendo prima di salire, l'ultimo accordo tenuto |
+| **Pedali e i tuoi plugin** | Wah-wah (col tocco, a tempo o disegnando il pedale), octaver (pulito per gli accordi, analogico per i riff), amplificatori, fuzz e distorsione. Anche i tuoi effetti VST3: `pip install pedalboard`, poi aggiungi l'effetto *VST3 plugin*. Girano in un processo a parte: se uno si blocca si salta, senza fermare la canzone |
 | **Raddoppio vero** | `double_track` suona la parte una seconda volta — un altro tempo, un altro tocco, mai la stessa registrazione di una nota — e mette le due riprese a sinistra e a destra |
-| **Mix e mastering** | 32 effetti (Auto-Tune, pitch shift, EQ parametrico e grafico a 10 bande, compressore, multibanda, transient shaper, de-esser, limiter a picco vero, riverbero a convoluzione, delay a tempo, doubler, chorus, phaser, exciter, saturazione, lo-fi…), 22 catene pronte, bus e mandate, automazioni, `balance_mix`, `auto_master` a -14 LUFS / -1 dBTP. |
+| **Mix e mastering** | 34 effetti (Auto-Tune, pitch shift, EQ parametrico e grafico a 10 bande, compressore, multibanda, transient shaper, de-esser, limiter a picco vero, riverbero a convoluzione, delay a tempo, doubler, chorus, phaser, exciter, saturazione, lo-fi…), 30 catene pronte, bus e mandate, automazioni, `balance_mix`, `auto_master` a -14 LUFS / -1 dBTP. |
 | **Analisi che l'agente legge** | `preview` restituisce arrangiamento, piano roll o spettrogramma come immagine; `analyze_mix` da' LUFS (BS.1770), true peak, bande e stereo; `review_song` segnala clipping, impasti, durezze, note fuori tonalita', basso nel registro sbagliato — ognuno con lo strumento che lo sistema. |
 | **Registrazione voce** | Premi R: la canzone suona e il microfono registra dal cursore, latenza compensata, con metronomo, count-in e gobbo karaoke (la riga corrente si colora a tempo, sotto la prossima; `5 | riga` fissa una riga alla battuta 5). **Fix timing** rimette sul beat un take fuori tempo (sedicesimi, ottavi, terzine; forza 70-100%), sillaba per sillaba, senza toccare l'intonazione. Un clic aggiunge Auto-Tune (naturale o robotico), una catena voce pop o un raddoppio. |
 | **I tuoi file** | Importa WAV, MP3, FLAC, OGG, AIFF (m4a e video con ffmpeg) con rilevamento di BPM e tonalita'; importa/esporta MIDI; esporta mix e stem. |
@@ -188,7 +189,7 @@ medit scrive note, tracce ed effetti che cambi uno per uno. Puo' anche generare 
 con ACE-Step e metterle su una traccia.
 
 **E' un'alternativa gratis a FL Studio, Ableton Live o GarageBand?** Copre il cuore: tracce, piano roll, synth,
-kit di batteria, sampler, registrazione, automazioni, mixer, mastering. Non carica plugin VST.
+kit di batteria, sampler, registrazione, automazioni, mixer, mastering. Carica effetti VST3, non strumenti VST.
 
 **Serve una GPU?** No. DAW, synth, effetti e analisi girano sulla CPU in numpy. Solo i modelli
 generativi opzionali (ACE-Step, Stable Audio, RVC, Demucs) vogliono una GPU.

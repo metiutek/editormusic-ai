@@ -18,7 +18,7 @@ import { rigaAl, righeKaraoke, titleCase } from './util.js'
 export const FX_NAMES = {
   eq: 'Parametric EQ', graphic_eq: 'Graphic EQ', autotune: 'Auto-Tune', deesser: 'De-esser', lofi: 'Lo-fi',
   pitch_shift: 'Pitch shift', stereo_width: 'Stereo width', filter_lfo: 'Filter LFO', ring_mod: 'Ring mod',
-  multiband: 'Multiband comp', transient: 'Transient shaper', lowpass: 'Low-pass', highpass: 'High-pass', bandpass: 'Band-pass',
+  wah: 'Wah-wah', vst: 'VST3 plugin', multiband: 'Multiband comp', transient: 'Transient shaper', lowpass: 'Low-pass', highpass: 'High-pass', bandpass: 'Band-pass',
 }
 export const fxName = t => FX_NAMES[t] || titleCase(t)
 const GROUP_COLOR = { pitch: '#c58cff', tone: '#4fc3f7', dynamics: '#ffb347', space: '#4fd18b', modulation: '#ff6b9a', color: '#ff7a59', utility: '#9497aa' }
@@ -32,7 +32,7 @@ const MACRO = {
   exciter: ['drive', 'amount'], stereo_width: ['width', 'bass_mono'], tremolo: ['depth', 'rate_beats'], autopan: ['depth', 'rate_beats'],
   pump: ['depth', 'rate_beats'], transient: ['attack', 'sustain'], multiband: ['ratio', 'mix'], lowpass: ['cutoff', 'q'],
   highpass: ['cutoff', 'q'], bandpass: ['cutoff', 'q'], filter_lfo: ['rate', 'mix'], gain: ['db', 'pan'], ring_mod: ['freq', 'mix'],
-  vibrato: ['rate', 'depth'],
+  vibrato: ['rate', 'depth'], wah: ['sensitivity', 'mix'], octaver: ['down', 'up'], vst: ['mix'],
 }
 const KNOB_LABEL = { threshold_db: 'Thresh', ratio: 'Ratio', mid_gain: 'Bell', high_gain: 'High', g125: '125', g4k: '4k', gain_db: 'Gain',
   ceiling_db: 'Ceiling', range_db: 'Range', speed_ms: 'Speed', semitones: 'Semi', bass_mono: 'Bass mono', rate_beats: 'Rate', db: 'Gain' }
@@ -160,7 +160,7 @@ function FxCard({ e, i, n, spec, sel, target, run, onSelect }) {
       <div className="fc-head">
         <button className={'fc-power' + (e.enabled !== false ? ' on' : '')} title={e.enabled === false ? 'Turn on' : 'Bypass'}
           onClick={ev => { stop(ev); run('update_effect', { target, index: i, enabled: e.enabled === false }) }}><Icon name="power" size={11} /></button>
-        <b className="grow ellipsis">{fxName(e.type)}</b>
+        <b className="grow ellipsis">{(e.type === 'vst' && e.params?.plugin) || fxName(e.type)}</b>
         <button className="icon-btn fc-x" title="Remove" onClick={ev => { stop(ev); run('remove_effect', { target, index: i }) }}>✕</button>
       </div>
       <div className="fc-knobs" onClick={stop}>

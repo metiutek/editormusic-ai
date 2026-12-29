@@ -10,6 +10,10 @@
   L'assistente scarica solo col permesso: l'editor mostra nome, peso e licenza e aspetta il si'.
   All'installazione si misurano intonazione d'ottava, ritardo d'attacco e livello, cosi' ogni strumento entra
   a tempo e al volume giusto, e si livellano le registrazioni che saltano fuori dalle vicine (fino a 8 dB nei violini). Lo scaricamento funziona anche dove Windows tiene certificati radice scaduti.
+- **Pedali**: `wah` (col tocco, a tempo, col pedale automatizzabile) e `octaver` (pulito o analogico), con tre
+  catene nuove: funk wah, lead amp, octave fuzz.
+- **Plugin VST3 dell'utente** come effetti (`list_vst`, effetto `vst`, pannello con le loro manopole). Serve
+  `pedalboard`, facoltativo; girano in un processo a parte e uno che si blocca non ferma la canzone.
 - **Dinamica dentro la nota** (`dyn`): crescendo, diminuendo e note che si gonfiano sugli strumenti veri,
   passando dalla registrazione piano a quella forte. `perform` la scrive da solo su archi e fiati.
 - **`arrange`**: da un giro con tutti gli strumenti a una canzone intera. L'energia di ogni sezione decide chi

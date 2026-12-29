@@ -6,10 +6,11 @@
 - MCP (stdio): `claude mcp add medit -- uvx medit-mcp`
 - MCP (live, song open in browser): http://127.0.0.1:8780/mcp/
 - Agent workflow: project_create -> structure -> add_drums / add_chords / add_bassline / add_melody -> set_instrument / add_effect / add_bus + set_send -> preview + analyze_mix -> review_song -> balance_mix / auto_master -> export_audio
-- More than 95 MCP tools, 31 built-in sounds, 32 effects, 27 effect chains, 14 drum genres
+- More than 95 MCP tools, 31 built-in sounds, 34 effects, 30 effect chains, 14 drum genres
 - 23 real recorded instruments (list_instruments, instrument_install, instrument_import) and perform, which plays a part like a musician; amp effect for guitars and basses
+- wah, octaver, and the user's own VST3 effects (list_vst, effect type "vst", needs pedalboard)
 - arrange (one loop becomes a whole song with energy per section), double_track (a real second take left and right), dyn (crescendo and swell inside a note)
-- Runs locally on the CPU; a GPU is only for the optional generative models. No VST plugin hosting
+- Runs locally on the CPU; a GPU is only for the optional generative models. VST3 effects only, no VST instruments
 - Audio examples (six songs in six genres, generated with ACE-Step 1.5): https://metiutek.github.io/editormusic-ai/#hear
 - License: MIT. Author: Mattia Cibin (Metiu), https://metiu.xyz
 

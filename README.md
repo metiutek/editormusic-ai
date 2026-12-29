@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>Tell an AI to write your song, and watch it happen in a real DAW.</strong><br/>
-  Chords, beats, bass lines, melodies, lyrics and vocals — built-in synths and drum kits, 32 effects,
+  Chords, beats, bass lines, melodies, lyrics and vocals — built-in synths and drum kits, 34 effects,
   mixing and mastering to -14 LUFS. Works with <b>Claude Code, Cursor, Codex</b> and any MCP client.
   Free, local, MIT.
 </p>
@@ -155,8 +155,9 @@ The built-in `medit-music` skill guides MCP and chat models through writing moti
 | **Players, not grids** | `perform` plays the written notes like a musician: drummers with two hands and ghost notes, guitar chords fingered on six strings and strummed up and down, trap hi-hat rolls, bass slides, piano pedal, strings that breathe. Guitar and bass amplifiers with miked cabinets |
 | **Notes that move** | A long note is not a flat line: on real instruments it swells and fades inside (`dyn`: `<`, `>`, `<>` or your own curve in dB), crossing from the soft recording to the loud one. `perform` shapes whole phrases of strings and winds |
 | **From a loop to a song** | `arrange` turns one full loop into intro, verses, choruses and an ending: emptier verses, fuller choruses, fills, stops and crescendos before a lift, a held last chord |
+| **Pedals and your own plugins** | Wah-wah (touch, tempo or a drawn pedal move), octaver (clean for chords, analog for riffs), amps, fuzz and distortion. Your VST3 effects too: `pip install pedalboard`, then add the effect *VST3 plugin*. They run in a separate process, so one that hangs is skipped instead of freezing the song |
 | **Real double tracking** | `double_track` plays the part a second time — other timing, other touch, never the same recording of a note — and puts the two takes left and right |
-| **Mixing & mastering** | 32 effects (Auto-Tune, pitch shift, parametric and 10-band graphic EQ, compressor, multiband, transient shaper, de-esser, true-peak limiter, convolution reverb, tempo-synced delay, doubler, chorus, phaser, exciter, saturation, lo-fi…), 22 ready chains, buses and sends, automation, `balance_mix` gain staging, `auto_master` to -14 LUFS / -1 dBTP. |
+| **Mixing & mastering** | 34 effects (Auto-Tune, pitch shift, parametric and 10-band graphic EQ, compressor, multiband, transient shaper, de-esser, true-peak limiter, convolution reverb, tempo-synced delay, doubler, chorus, phaser, exciter, saturation, lo-fi…), 30 ready chains, buses and sends, automation, `balance_mix` gain staging, `auto_master` to -14 LUFS / -1 dBTP. |
 | **Analysis the agent can read** | `preview` returns arrangement, piano roll or spectrogram as an image; `analyze_mix` gives LUFS (BS.1770), true peak, band balance and stereo; `review_song` flags clipping, mud, harshness, notes out of key, bass in the wrong register — each with the tool that fixes it. |
 | **Vocal recording** | Press R: the song plays and the mic records from the playhead, latency compensated, with metronome, count-in and a karaoke prompter (the current line fills in time, the next one below; `5 | line` pins a line to bar 5). **Fix timing** puts an off-beat take on the grid (16ths, 8ths, triplets; 70-100% strength), syllable by syllable, pitch untouched. One click adds Auto-Tune (natural or hard), a pop vocal chain or a double. |
 | **Your files** | Import WAV, MP3, FLAC, OGG, AIFF (m4a and video with ffmpeg) with BPM and key detection; import/export MIDI; export mixdown and stems. |
@@ -188,7 +189,7 @@ finished audio file, medit writes notes, tracks and effects you can change one b
 whole sung songs locally with ACE-Step and put them on a track.
 
 **Is it a free alternative to FL Studio, Ableton Live or GarageBand?** It covers the core — tracks, piano roll,
-synths, drum kits, sampler, recording, automation, mixer, mastering. It does not host VST plugins.
+synths, drum kits, sampler, recording, automation, mixer, mastering. It hosts VST3 effects, not VST instruments.
 
 **Does it need a GPU?** No. The DAW, synths, effects and analysis run on the CPU in numpy. Only the
 optional generative models (ACE-Step, Stable Audio, RVC, Demucs) want a GPU.

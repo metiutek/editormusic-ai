@@ -19,7 +19,7 @@ import numpy as np
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.signal import fftconvolve, lfilter, resample_poly
 
-from . import intonazione
+from . import intonazione, vst
 from .synth import _pan_gains, biquad, filter_sweep, senza_denormali
 from .theory import SCALES, TheoryError, scale_pcs
 
@@ -142,6 +142,71 @@ def fx_filter_lfo(x, sr, p, ctx):
     lo, hi = np.log2(max(20, p["min"])), np.log2(max(30, p["max"]))
     cut = 2 ** (lo + (hi - lo) * lfo)
     return filter_sweep(x, p["type"], cut, p["q"], sr, block=128)
+
+
+def fx_wah(x, sr, p, ctx):
+    """Un picco risonante che si apre e si chiude: col tocco (``auto``), a tempo, o col piede (``pedal``,
+    ``position`` automatizzabile)."""
+    n = x.shape[-1]
+    if p["mode"] == "auto":
+        lev = _to_db(envelope(np.abs(x).max(axis=0), sr, 6.0, 140.0))
+        u = np.clip((lev + 30 + 30 * p["sensitivity"]) / 30, 0, 1)
+    elif p["mode"] == "tempo":
+        u = _lfo_beats(n, sr, ctx["bpm"], p["rate"], phase=-0.25, t0=ctx.get("t0", 0))
+    else:
+        u = np.broadcast_to(np.clip(p["position"], 0, 1), (n,))
+    lo, hi = np.log2(p["low"]), np.log2(max(p["low"] + 1, p["high"]))
+    # il corpo sotto il picco resta un poco, e il picco cresce salendo (li' la chitarra ha meno energia):
+    # un pedale vero non svuota il suono ne' lo abbassa
+    return (filter_sweep(x, "bandpass", 2 ** (lo + (hi - lo) * u), p["q"], sr, block=64) * (2.2 + 2.6 * u)
+            + _filtra(x, sr, "lowpass", 350.0) * 0.4)
+
+
+def _divisore(m: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
+    """Il conto dei periodi di una nota sola, come i divisori dei pedali anni '80, e il suo livello. Dopo
+    ogni silenzio si riparte da capo: un tratto conta come la canzone intera."""
+    y = _filtra(_filtra(m, sr, "lowpass", 260.0), sr, "lowpass", 260.0)
+    env = envelope(np.abs(y), sr, 3.0, 60.0)
+    segno = np.where(y > 0.25 * env, 1, np.where(y < -0.25 * env, -1, 0))
+    zitto = env < 1e-3
+    segno[zitto] = 0
+    ultimo = np.maximum.accumulate(np.where((segno != 0) | zitto, np.arange(len(y)), 0))
+    st = segno[ultimo]
+    conto = np.cumsum((st == 1) & (np.concatenate([[0], st[:-1]]) != 1))
+    muto = np.maximum.accumulate(np.where(zitto, conto, 0))
+    return conto - muto, env
+
+
+def fx_octaver(x, sr, p, ctx):
+    """Una o due ottave sotto e una sopra. ``clean`` regge gli accordi, ``analog`` e' il pedale: una nota
+    per volta, sporco."""
+    m = x.mean(axis=0)
+    y = x * p["dry"]
+    sotto = np.zeros_like(x)
+    if p["mode"] == "analog":
+        if p["down"] > 0 or p["down2"] > 0:
+            k, env = _divisore(m, sr)
+            sotto = sotto + p["down"] * 1.6 * _filtra(m, sr, "lowpass", 500.0) * np.where(k % 2, 1.0, -1.0)
+            sotto = sotto + p["down2"] * 0.7 * env * np.where(k % 4 < 2, 1.0, -1.0)
+        if p["up"] > 0:                              # raddrizzare un'onda ne raddoppia la frequenza
+            y = y + p["up"] * 1.4 * _filtra(np.abs(m), sr, "highpass", 120.0)
+    else:
+        for quanto, semi in ((p["down"], -12), (p["down2"], -24)):
+            if quanto > 0:
+                sotto = sotto + quanto * intonazione.pitch_shift(x, semi)
+        if p["up"] > 0:
+            y = y + p["up"] * intonazione.pitch_shift(x, 12)
+    return y + _filtra(sotto, sr, "lowpass", p["tone"])
+
+
+def fx_vst(x, sr, p, ctx):
+    """Un plugin VST3 dell'utente. Se qui non c'e' (o si blocca) la traccia suona senza."""
+    if not p["plugin"] or not np.any(x):
+        return x
+    try:
+        return vst.processa(p["plugin"], p["settings"], x, sr)
+    except vst.VstError:
+        return x
 
 
 def fx_compressor(x, sr, p, ctx):
@@ -632,6 +697,23 @@ REGISTRY: dict[str, dict[str, Any]] = {
                               "rate": _P(1.0, 0.0625, 16, "one sweep every N beats", "beats"),
                               "min": _P(300.0, 20, 20000, "lowest cutoff", "Hz"), "max": _P(4000.0, 20, 20000, "highest cutoff", "Hz"),
                               "q": _P(2.0, 0.3, 12, "resonance"), "mix": MIX}},
+    "wah": {"fn": fx_wah, "group": "modulation", "desc": "Wah-wah pedal: follows your touch, the tempo, or a drawn pedal move.",
+            "params": {"mode": _P("auto", desc="auto = opens with the attack, tempo = in time, pedal = the position knob (automate it)",
+                                  type_="choice", choices=("auto", "tempo", "pedal")),
+                       "sensitivity": _P(0.5, 0, 1, "auto: how easily it opens"), "rate": _P(1.0, 0.125, 16, "tempo: one sweep every N beats", "beats"),
+                       "position": _P(0.5, 0, 1, "pedal: 0 = heel (dark), 1 = toe (bright)"),
+                       "low": _P(400.0, 150, 1000, "heel frequency", "Hz"), "high": _P(2200.0, 800, 5000, "toe frequency", "Hz"),
+                       "q": _P(4.0, 1, 12, "how vocal the peak is"), "mix": MIX},
+            "automatable": ["position"]},
+    "octaver": {"fn": fx_octaver, "group": "pitch", "desc": "Octaver: adds one or two octaves below and one above.",
+                "params": {"down": _P(0.7, 0, 1, "one octave below"), "down2": _P(0.0, 0, 1, "two octaves below"),
+                           "up": _P(0.0, 0, 1, "one octave above"), "dry": _P(1.0, 0, 1, "original sound"),
+                           "mode": _P("clean", desc="clean follows chords, analog = vintage pedal, one note at a time", type_="choice",
+                                      choices=("clean", "analog")),
+                           "tone": _P(1200.0, 100, 8000, "top end of the octaves below", "Hz")}},
+    "vst": {"fn": fx_vst, "group": "utility", "desc": "One of your own VST3 effect plugins.",
+            "params": {"plugin": _P("", desc="plugin name", type_="text"),
+                       "settings": _P({}, desc="plugin parameters: {name: value}", type_="dict"), "mix": MIX}},
     "compressor": {"fn": fx_compressor, "group": "dynamics", "desc": "Compressor: evens out the level.",
                    "params": {"threshold_db": _P(-18.0, -60, 0, "threshold", "dB"), "ratio": _P(3.0, 1, 30, "ratio"),
                               "attack_ms": _P(10.0, 0.1, 300, "attack", "ms"), "release_ms": _P(120.0, 5, 2000, "release", "ms"),
@@ -779,6 +861,12 @@ def validate(name: str, params: dict | None, partial: bool = False) -> dict:
         elif p["type"] == "choice":
             if v not in p["choices"]:
                 raise ValueError(f"{name}.{k} must be one of {', '.join(p['choices'])}")
+        elif p["type"] == "text":
+            v = str(v)
+        elif p["type"] == "dict":
+            if not isinstance(v, dict) or not all(isinstance(z, (str, int, float, bool)) for z in v.values()):
+                raise ValueError(f"{name}.{k} must be {{name: value}} with numbers, words or true/false")
+            v = {str(a): b for a, b in v.items()}
         else:
             try:
                 v = float(v)

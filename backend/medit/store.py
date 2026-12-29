@@ -31,7 +31,7 @@ from typing import Any
 import numpy as np
 
 from . import (ace, ai, allinea, analyze, arrangia, audio_io, campioni, canto, cloud, comfy, diffsinger, esecutori,
-               libreria, midi_io, presets, render, separa, synth, theory, trascrivi, uvr, voce)
+               libreria, midi_io, presets, render, separa, synth, theory, trascrivi, uvr, voce, vst)
 from . import effects as fx
 from .model import (
     AUDIO_EXTS,
@@ -1942,6 +1942,8 @@ class Store:
             lista, nome, _ = self._catena(target)
             try:
                 par = fx.validate(type, params, partial=True)
+                if type == "vst":
+                    vst.prova(par.get("plugin", ""), par.get("settings"))
             except ValueError as exc:
                 raise EditError(str(exc)) from exc
             e = Effect(type=type, params=par)
@@ -1959,7 +1961,14 @@ class Store:
             e = self._fx_at(lista, index, nome)
             if params:
                 try:
-                    e.params.update(fx.validate(e.type, params, partial=True))
+                    nuovi = fx.validate(e.type, params, partial=True)
+                    if e.type == "vst":              # le manopole nominate si fondono; un altro plugin riparte dalle sue
+                        plugin = nuovi.get("plugin", e.params.get("plugin", ""))
+                        prima = e.params.get("settings", {}) if plugin == e.params.get("plugin", "") else {}
+                        if nuovi.get("settings") != {}:                  # {} = le impostazioni di fabbrica
+                            nuovi["settings"] = {**prima, **nuovi.get("settings", {})}
+                        vst.prova(plugin, nuovi["settings"])
+                    e.params.update(nuovi)
                 except ValueError as exc:
                     raise EditError(str(exc)) from exc
             if enabled is not None:

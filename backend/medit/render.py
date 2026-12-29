@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio_io, campioni, canto, synth
+from . import audio_io, campioni, canto, synth, vst
 from . import effects as fx
 from .model import Clip, Project, Track, to_dict
 
@@ -181,7 +181,8 @@ def track_key(project: Project, track: Track, sr: int, n: int, base_dir: str | N
         d.pop(k, None)
     # l'autotune "sulla tonalita' della canzone" cambia se cambia la tonalita'
     tono = [project.key, project.mode] if any(e.type == "autotune" for e in track.effects) else None
-    blob = json.dumps([d, project.bpm, project.swing, sr, n, _asset_firma(project, _asset_usati(track), base_dir), tono],
+    blob = json.dumps([d, project.bpm, project.swing, sr, n, _asset_firma(project, _asset_usati(track), base_dir), tono,
+                       *vst.firma(track.effects)],
                       sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()
 
@@ -418,7 +419,7 @@ def _chiavi(project: Project, base_dir: str | None, sr: int, n: int) -> dict:
     bus = {t.id: _chiave_bus(project, t, sr, n, base_dir, sorgenti[t.id]) for t in project.tracks
            if t.kind == "bus" and t.id in ok and t.id in sorgenti}
     mix = hashlib.sha1(json.dumps(["mix", list(tracce.values()), list(bus.values()), to_dict(project.master),
-                                   sr, n], sort_keys=True, default=str).encode()).hexdigest()
+                                   sr, n, *vst.firma(project.master.effects)], sort_keys=True, default=str).encode()).hexdigest()
     return {"ok": ok, "tracce": tracce, "bus": bus, "mix": mix}
 
 

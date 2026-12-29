@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, ace, ai, audio_io, cloud, comandi, comfy, conversazioni, diffsinger, voce, domande, estensioni, libreria, llm, memoria, presets, render, synth, theory
-from . import canto, progetti, raccolte
+from . import canto, progetti, raccolte, vst
 from . import chat as chat_mod
 from . import effects as fx
 from .model import AUDIO_EXTS, MEDIA_EXTS, MIDI_EXTS, Project
@@ -331,6 +331,15 @@ def _scelte(tipo: str, param: str) -> list[str] | None:
     if param == "style":
         return ["sing", "rap"]
     return None
+
+
+@app.get("/api/vst")
+def vst_elenco(name: str = "") -> dict:
+    """I plugin VST3 installati, o le manopole di uno (``name``)."""
+    try:
+        return {"params": vst.parametri(name)} if name else {"plugins": list(vst.installati()), "ready": vst.disponibile()}
+    except vst.VstError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/state")

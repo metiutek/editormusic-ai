@@ -34,7 +34,7 @@ from . import __version__, ai, audio_io, cloud, comfy, memoria, presets, progett
 from . import analyze as analyze_mod
 from . import domande as domande_mod
 from . import effects as fx
-from . import libreria
+from . import libreria, vst
 from .store import EditError, Store
 from .estensioni import GUIDA_MUSICA
 
@@ -98,7 +98,9 @@ bassi, batterie, archi, fiati), suonate dal PC. Lavora come un produttore:
    traccia, expr sulla singola nota. Archi e fiati: legato=true sulle linee;
    basso: perform style="slides" con glide=0.08.
 6. Chitarra elettrica e basso sono registrati asciutti: vogliono una catena amp
-   ("guitar clean amp", "guitar crunch amp", "guitar metal amp", "bass amp").
+   ("guitar clean amp", "guitar crunch amp", "guitar metal amp", "guitar lead amp",
+   "guitar funk wah", "guitar octave fuzz", "bass amp"). Pedali: wah e octaver prima
+   dell'ampli; col wah in mode="pedal" automatizza fx.<i>.position.
    Ritmiche larghe: double_track per ultimo (due riprese vere, sinistra e destra).
 7. Una nota lunga ferma suona finta. perform su archi e fiati la fa crescere e
    calare; a mano: dyn sulla nota, "<" cresce, ">" cala, "<>" si gonfia, oppure dB
@@ -921,6 +923,17 @@ def list_effects(name: str | None = None) -> list | dict:
                 return e
         raise EditError(f"unknown effect {name!r}; available: {', '.join(fx.REGISTRY)}")
     return [{"name": e["name"], "group": e["group"], "desc": e["desc"], "params": list(e["params"])} for e in tutti]
+
+
+@_strumento()
+def list_vst(name: str | None = None) -> dict:
+    """The user's own VST3 effect plugins on this computer; with name, the parameters of one of them. Then
+    add_effect(type="vst", params={"plugin": name, "settings": {parameter: value}}). Instruments (VSTi) and
+    plugin windows are not supported."""
+    if name:
+        return {"plugin": name, "params": vst.parametri(name)}
+    return {"plugins": list(vst.installati()), "ready": vst.disponibile(),
+            **({} if vst.disponibile() else {"hint": "pip install pedalboard (free) to use them"})}
 
 
 @_strumento()

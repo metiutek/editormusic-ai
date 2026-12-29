@@ -22,6 +22,7 @@ def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIT_HOME_CLAUDE", str(tmp_path / "claude_home"))
     monkeypatch.setenv("MEDIT_CLAUDE_JSON", str(tmp_path / "claude.json"))
     monkeypatch.setenv("MEDIT_CLAUDE_DESKTOP", str(tmp_path / "claude_desktop.json"))
+    monkeypatch.setenv("MEDIT_VST_PATH", "")     # mai i plugin VST veri
     # comandi "/" degli altri agenti (Codex, Gemini, Cursor...) e Claude Code: mai quelli veri
     monkeypatch.setenv("MEDIT_HOME_UTENTE", str(tmp_path / "user_home"))
     monkeypatch.delenv("CODEX_HOME", raising=False)

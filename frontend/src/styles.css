@@ -431,6 +431,8 @@ button.on { border-color: var(--accent); color: var(--accent); }
 .ratio-presets, .seg { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
 .ratio-presets button, .seg button { padding: 2px 8px; font-size: 12px; }
 .ratio-presets button.on, .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.vst-knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 16px; }
+.vst-knobs input[type=range] { width: 90px; }
 .fx-opts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .fx-toggle { font-size: 12px; }
 .fx-toggle i { width: 8px; height: 8px; border-radius: 50%; background: #3a3d52; }

@@ -48,6 +48,7 @@ backend/medit/
   campioni.py    strumento "sampled": registrazioni vere con strati, round robin, articolazioni, rilascio, legato
   libreria.py    catalogo degli strumenti veri: scaricare (commit fissato, hash), importare SFZ e cartelle di WAV
   esecutori.py   perform: le note scritte come le suonerebbe un batterista, un chitarrista... (funzioni pure)
+  vst.py         plugin VST3 dell'utente come effetti; vst_worker.py e' il processo a parte che li ospita (pedalboard)
   arrangia.py    arrange: da un giro completo a una canzone, chi suona e quanto per energia (funzioni pure)
   render.py      clip -> strumento -> effetti -> fader -> mandate/bus -> master; cache per traccia
   analyze.py     LUFS BS.1770, true peak, bande, stereo; BPM e tonalita' dei file; review della canzone
@@ -120,6 +121,9 @@ Scelte non ovvie:
   l'export; senza editor aperto torna `needs_permission` finche' non riceve `approved=true`.
 - **Dinamica nella nota** (`Note.dyn`, dB a distanze uguali): `campioni._dinamica` dissolve fra la registrazione
   forte e quella piano dello stesso tasto; senza strati scurisce il suono. Solo per gli strumenti `sampled`.
+- **VST3**: la canzone nomina un plugin, mai un file: si carica solo cio' che sta nelle cartelle VST3 del sistema.
+  Un plugin che non risponde si chiude col suo processo e la traccia suona senza. Nei test `MEDIT_VST_PATH` e' vuoto
+  e `pedalboard` e' finto: mai i plugin veri.
 - **`take`** 1 e 2 (li mette `double_track`): le due riprese scelgono registrazioni a mezzo giro di distanza, o il
   tasto vicino se lo strumento ne ha una sola. Lo stesso prestito evita due note ribattute identiche.
 - **`perform` riscrive le note** (e ci scrive dentro lo swing): e' una modifica come le altre, si annulla con undo.
