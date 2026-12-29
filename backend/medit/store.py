@@ -30,8 +30,8 @@ from typing import Any
 
 import numpy as np
 
-from . import (ace, ai, allinea, analyze, audio_io, canto, cloud, comfy, diffsinger, midi_io, presets, render, separa, synth,
-               theory, trascrivi, uvr, voce)
+from . import (ace, ai, allinea, analyze, audio_io, campioni, canto, cloud, comfy, diffsinger, esecutori,
+               libreria, midi_io, presets, render, separa, synth, theory, trascrivi, uvr, voce)
 from . import effects as fx
 from .model import (
     AUDIO_EXTS,
@@ -591,14 +591,31 @@ class Store:
             par = dict(s["params"])
             if params:
                 par.update(synth.validate(s["type"], params))
+            self._tecnica_ok(s["type"], par)
             return Instrument(type=s["type"], preset=sound, params=par)
         kind = type or "synth"
         if kind not in INSTRUMENT_TYPES:
             raise EditError(f"unknown instrument type {kind!r}; available: {', '.join(INSTRUMENT_TYPES)}")
         try:
-            return Instrument(type=kind, preset="", params=synth.validate(kind, params or {}))
+            par = synth.validate(kind, params or {})
         except ValueError as exc:
             raise EditError(str(exc)) from exc
+        self._tecnica_ok(kind, par)
+        return Instrument(type=kind, preset="", params=par)
+
+    @staticmethod
+    def _tecnica_ok(kind: str, par: dict) -> None:
+        """Strumento e articolazione esistono? (un nome sbagliato suonerebbe zitto il ripiego)"""
+        if kind != "sampled":
+            return
+        try:
+            id_ = par["instrument"] = libreria.trova(str(par.get("instrument", "")))
+        except libreria.LibreriaError as exc:
+            raise EditError(str(exc)) from exc
+        m = campioni.manifesto(id_) or libreria.CATALOGO.get(id_) or {"programs": {}}
+        a = str(par.get("articulation") or "")
+        if a and campioni.trova_articolazione(m, a) is None:
+            raise EditError(f"{id_} has no articulation {a!r}; available: {', '.join(m['programs'])}")
 
     def add_track(self, kind: str = "midi", name: str | None = None, sound: str | None = None,
                   instrument: str | None = None, params: dict | None = None, color: str | None = None,
@@ -613,7 +630,7 @@ class Store:
                 if not role:
                     cat = presets.sound(sound).get("category", "") if sound else ""
                     role = {"drums": "drums", "bass": "bass", "pad": "pad", "lead": "lead", "keys": "chords",
-                            "guitar": "chords", "pluck": "arp"}.get(cat, "")
+                            "guitar": "chords", "pluck": "arp", "strings": "pad"}.get(cat, "")
             base = name or ({"bus": "Bus", "audio": "Audio"}.get(kind) or (sound or "Synth").title())
             t = Track(id=new_id("T"), name=self._nome_traccia(base), kind=kind, color=color or self._colore(),
                       volume_db=float(volume_db), pan=float(np.clip(pan, -1, 1)), instrument=inst, role=role)
@@ -621,7 +638,8 @@ class Store:
                 self.project.tracks.append(t)
             else:
                 self.project.tracks.insert(int(index), t)
-        return {"id": t.id, "name": t.name, "kind": kind, **({"instrument": inst.preset or inst.type} if inst else {})}
+        return {"id": t.id, "name": t.name, "kind": kind, **({"instrument": inst.preset or inst.type} if inst else {}),
+                **self._manca(t)}
 
     def set_track(self, track: str, name: str | None = None, volume_db: float | None = None, pan: float | None = None,
                   mute: bool | None = None, solo: bool | None = None, color: str | None = None,
@@ -687,10 +705,13 @@ class Store:
                 if t.instrument is None:
                     t.instrument = self._instrument("piano", None, None)
                 try:
-                    t.instrument.params.update(synth.validate(t.instrument.type, params or {}))
+                    nuovi = {**t.instrument.params, **synth.validate(t.instrument.type, params or {})}
                 except ValueError as exc:
                     raise EditError(str(exc)) from exc
-        return {"track": t.name, "instrument": t.instrument.preset or t.instrument.type, "type": t.instrument.type}
+                self._tecnica_ok(t.instrument.type, nuovi)
+                t.instrument.params = nuovi
+        return {"track": t.name, "instrument": t.instrument.preset or t.instrument.type, "type": t.instrument.type,
+                **self._manca(t)}
 
     def save_sound(self, name: str, track: str, desc: str = "") -> dict:
         t = self._track(track)
@@ -1297,6 +1318,69 @@ class Store:
         r = self.add_track(kind="midi", name=track or nome, sound=sound or suono, role=role)
         return self.project.track(r["id"])
 
+    @staticmethod
+    def _categoria(t: Track) -> str:
+        """La famiglia del suono della traccia ("" se non si sa)."""
+        i = t.instrument
+        if i is None:
+            return ""
+        if i.type == "drums":
+            return "drums"
+        if i.type == "sampled":
+            id_ = str(i.params.get("instrument", ""))
+            return (libreria.CATALOGO.get(id_) or campioni.manifesto(id_) or {}).get("category", "")
+        try:
+            return presets.sound(i.preset).get("category", "") if i.preset else ""
+        except ValueError:
+            return ""
+
+    def _batteria(self, t: Track) -> bool:
+        return self._categoria(t) == "drums"
+
+    def _manca(self, t: Track) -> dict:
+        """L'avviso da aggiungere alla risposta quando lo strumento vero non e' installato."""
+        i = t.instrument
+        if i is None or i.type != "sampled" or campioni.manifesto(str(i.params.get("instrument", ""))):
+            return {}
+        id_ = str(i.params.get("instrument", ""))
+        mb = (libreria.CATALOGO.get(id_) or {}).get("mb")
+        return {"not_installed": f"{id_!r} is not on this computer: {libreria.ripiego(id_)!r} plays in its place"
+                + (f". instrument_install downloads it ({mb} MB): ask the user first" if mb else "")}
+
+    # ---- esecutori -----------------------------------------------------
+    def perform(self, target: str, player: str | None = None, style: str = "", feel: str = "tight",
+                amount: float = 0.6, seed: int = 0) -> dict:
+        """Le note di una clip (o di tutte quelle di una traccia) come le suonerebbe un musicista."""
+        with self._edit():
+            try:
+                t, c = self.project.clip(target)
+                clip = [c]
+            except KeyError:
+                t = self._track(target)
+                clip = [c for c in t.clips if c.kind == "midi"]
+            if t.kind != "midi" or not any(c.notes for c in clip):
+                raise EditError(f"{target!r} has no notes to perform")
+            cat = self._categoria(t)
+            if player is None:
+                player = {"drums": "drums", "guitar": "guitar", "bass": "bass", "keys": "keys", "pluck": "keys",
+                          "strings": "strings", "pad": "strings", "lead": "winds"}.get(cat) or \
+                    {"drums": "drums", "bass": "bass", "pad": "strings", "lead": "winds"}.get(t.role, "keys")
+            m = campioni.manifesto(str(t.instrument.params.get("instrument", ""))) \
+                if t.instrument and t.instrument.type == "sampled" else None
+            prima = sum(len(c.notes) for c in clip)
+            for i, c in enumerate(clip):
+                # lo swing si scrive nelle note: spostate di qualche ms non stanno piu' sulla griglia che lo riceve
+                note = [dict(to_dict(n), start=render._swing(n.start, self.project.swing)) for n in c.notes]
+                try:
+                    note = esecutori.esegui(note, player, style, self.project.bpm, self.bpb, feel, amount, seed + i,
+                                            tuple((m or {}).get("programs", ())))
+                except esecutori.EsecutoreError as exc:
+                    raise EditError(str(exc)) from exc
+                fine = c.loop_length or c.length
+                c.notes = [Note(**n) for n in note if n["start"] < fine - 1e-6]
+        return {"track": t.name, "player": player, "style": style or esecutori.RUOLI[player][0], "clips": len(clip),
+                "notes": [prima, sum(len(c.notes) for c in clip)], **self._manca(t)}
+
     def _progressione(self, progression: str, bars: float | None, beats_per_chord: float | None):
         try:
             prog = theory.parse_progression(progression, self.project.key, self.project.mode, self.bpb, beats_per_chord)
@@ -1394,7 +1478,7 @@ class Store:
             if track is None and sound is None:
                 sound = _KIT_PER_GENERE.get(genre, "acoustic kit")
             t = self._traccia_per(track, "drums", sound)
-            if t.instrument is None or t.instrument.type != "drums":
+            if t.instrument is None or not self._batteria(t):
                 t.instrument = self._instrument(sound or _KIT_PER_GENERE.get(genre, "acoustic kit"), None, None)
             nb = (2 if fill_every else 1) if loop else bars
             try:
@@ -1942,7 +2026,7 @@ class Store:
                 lu = analyze.loudness(y, sr)["lufs"]
                 if lu <= -69:
                     continue
-                ruolo = t.role or ("drums" if t.instrument and t.instrument.type == "drums" else "")
+                ruolo = t.role or ("drums" if self._batteria(t) else "")
                 obiettivo = target_lufs + rel.get(ruolo, -4.0)
                 nuovo = float(np.clip(t.volume_db + (obiettivo - lu), -40, 12))
                 cambi[t.name] = {"from": t.volume_db, "to": _r(nuovo, 1), "role": ruolo or "?"}

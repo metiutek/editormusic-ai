@@ -1,6 +1,6 @@
 """Strumenti interni: sintesi in numpy, una nota alla volta, vettoriale.
 
-Cinque motori, tutti deterministici (il rumore ha un seme che dipende dalla
+Sei motori, tutti deterministici (il rumore ha un seme che dipende dalla
 nota), cosi' il render resta una funzione pura del documento:
 
 - ``synth``   sottrattivo: due oscillatori PolyBLEP + sub + rumore, unison con
@@ -8,7 +8,8 @@ nota), cosi' il render resta una funzione pura del documento:
 - ``fm``      due operatori (+ un terzo per il "tine" dei piani elettrici);
 - ``pluck``   corda pizzicata Karplus-Strong (chitarre, arpe, bassi);
 - ``drums``   kit di batteria sintetizzato sulle note General MIDI;
-- ``sampler`` un file audio suonato alle varie altezze, o una mappa nota -> file.
+- ``sampler`` un file audio suonato alle varie altezze, o una mappa nota -> file;
+- ``sampled`` strumenti veri registrati, a strati e con articolazioni (``campioni.py``).
 
 Ogni motore riceve note in campioni assoluti e restituisce un buffer stereo
 (2, N) float32. I parametri mancanti prendono i default qui sotto: un preset e'
@@ -66,8 +67,15 @@ VOICE_DEFAULTS = {"engine": "auto", "language": "it", "low": 48, "high": 67, "ge
                   "timbre": "", "natural": True, "expression": 1.0, "style": "sing", "rap_pitch": 0.0,
                   "rap_melody": 0.0}
 
+# strumenti registrati (campioni.py)
+SAMPLED_DEFAULTS = {
+    "instrument": "", "articulation": "", "dynamics": 1.0, "attack": 0.0, "release": 1.0, "legato": False,
+    "glide": 0.0, "tune": 0.0, "octave": 0, "damp": 0.0, "tone": 0.0, "width": 1.0, "release_noise": 1.0,
+    "gain_db": 0.0,
+}
+
 DEFAULTS = {"synth": SYNTH_DEFAULTS, "fm": FM_DEFAULTS, "pluck": PLUCK_DEFAULTS, "drums": DRUM_DEFAULTS,
-            "sampler": SAMPLER_DEFAULTS, "voice": VOICE_DEFAULTS}
+            "sampler": SAMPLER_DEFAULTS, "sampled": SAMPLED_DEFAULTS, "voice": VOICE_DEFAULTS}
 
 # descrizioni brevi dei parametri, per la UI e per l'agente
 PARAM_DOCS = {
@@ -115,6 +123,19 @@ PARAM_DOCS = {
         "gain_db": "output level", "start": "start inside the sample s", "end": "end inside the sample s (0 = end)",
         "velocity_sens": "0-1", "map": "drum-kit mode: {\"36\": asset_id, \"38\": asset_id, ...}",
         "octave": "octaves",
+    },
+    "sampled": {
+        "instrument": "id of a real instrument (list_instruments)",
+        "articulation": "playing technique of the whole track (sustain, staccato, pizzicato, tremolo, muted...); a note "
+                        "overrides it with its expr field",
+        "dynamics": "how much velocity changes loudness and tone: 0 flat, 1 as recorded, 1.5 exaggerated",
+        "attack": "extra fade-in s (0 = as recorded)", "release": "length of the release, x of the recorded one",
+        "legato": "overlapping notes flow into each other without a new attack (strings, winds)",
+        "glide": "pitch slide between overlapping notes s (bass slides, bends)",
+        "tune": "semitones, also for drums (lower = bigger, darker)", "octave": "octaves",
+        "damp": "0 ringing ... 1 short and dry (tight modern drums, muted strings)",
+        "tone": "-1 dark ... 0 as recorded ... +1 bright", "width": "stereo width: 0 mono, 1 as recorded, 2 wide",
+        "release_noise": "dampers and string noise at note end 0-1", "gain_db": "output level",
     },
     "voice": {
         "engine": "who sings: auto (the installed singing engine, else the guide), diffsinger, guide (built in, rough)",
@@ -739,6 +760,9 @@ def render_notes(kind: str, params: dict, notes: list[tuple[int, int, float, int
     if kind == "voice":
         from . import canto   # qui dentro: canto usa synth
         return canto.render_note_semplici(params, notes, length, sr, seed, start)
+    if kind == "sampled":
+        from . import campioni   # qui dentro: campioni usa synth
+        return campioni.suona(params, notes, length, sr, seed, start)
     coda = int(sr * _CODA_MAX_S)
     p = merged(kind, params)
     pk = json.dumps(p, sort_keys=True, default=str)

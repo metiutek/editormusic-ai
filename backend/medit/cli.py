@@ -127,6 +127,29 @@ def cmd_acestep(a) -> None:
         raise EditError(str(exc)) from exc
 
 
+def cmd_instruments(a) -> None:
+    from . import libreria
+
+    try:
+        if a.azione == "install":
+            if not a.what:
+                raise EditError("say which one: medit instruments install grand-piano rhodes")
+            for x in a.what:
+                _stampa(libreria.installa(x))
+        elif a.azione == "import":
+            if len(a.what) != 1:
+                raise EditError("give one .sfz file or one folder of samples")
+            _stampa(libreria.importa(a.what[0], a.name, a.category))
+        elif a.azione == "remove":
+            for x in a.what:
+                _stampa(libreria.rimuovi(x))
+        else:
+            for x in libreria.elenco():
+                print(f"{'[x]' if x['installed'] else '[ ]'} {x['id']:<17}{x['mb']:>5} MB  {x['desc']}  ({x['license']})")
+    except libreria.LibreriaError as exc:
+        raise EditError(str(exc)) from exc
+
+
 def cmd_singer(a) -> None:
     from . import diffsinger
 
@@ -326,6 +349,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("azione", choices=["status", "install"], nargs="?", default="status")
     s.add_argument("--no-voicebank", action="store_true", help="install: only the engine, not the Chiaki voicebank")
     s.set_defaults(fn=cmd_singer)
+    s = sub.add_parser("instruments", help="real recorded instruments: list, install, import your samples, remove")
+    s.add_argument("azione", choices=["list", "install", "import", "remove"], nargs="?", default="list")
+    s.add_argument("what", nargs="*", help="instrument ids, or the .sfz file / folder to import")
+    s.add_argument("--name", help="import: name of the instrument")
+    s.add_argument("--category", help="import: keys, guitar, bass, drums, strings, lead, pluck, pad")
+    s.set_defaults(fn=cmd_instruments)
     s = sub.add_parser("ai", help="what AI is available here")
     s.set_defaults(fn=cmd_ai)
     s = sub.add_parser("doctor", help="check what is installed")

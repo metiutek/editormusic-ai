@@ -87,6 +87,7 @@ const RANGES = {
   kick_start: [60, 400], kick_decay: [0.05, 2.5], kick_click: [0, 1], kick_drive: [0, 1], kick_sweep: [0.005, 0.2],
   snare_tone: [100, 400], snare_decay: [0.05, 0.6], snare_noise: [0, 1], clap_decay: [0.05, 0.6],
   hat_decay: [0.01, 0.2], hat_open_decay: [0.1, 1.2], hat_tone: [0, 1], tom_decay: [0.05, 1], cymbal_decay: [0.3, 4],
+  dynamics: [0, 1.5], damp: [0, 1], tone: [-1, 1], release_noise: [0, 1],
   crush: [0, 1], pan_spread: [0, 1], root: [24, 96], start: [0, 10], end: [0, 30],
 }
 export function rangeFor(name, def) {

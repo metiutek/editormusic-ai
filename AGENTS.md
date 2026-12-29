@@ -44,6 +44,10 @@ backend/medit/
                  (accordi, basso, arpeggi, batteria per genere), notazione melodica testuale
   synth.py       strumenti interni in numpy: synth sottrattivo PolyBLEP, FM, Karplus-Strong, batteria, sampler
   effects.py     registro effetti: parametri, validazione, funzioni; automatizzabili
+  sfz.py         lettore dei file SFZ (mappe di campioni): ereditarieta', #include, #define, curve
+  campioni.py    strumento "sampled": registrazioni vere con strati, round robin, articolazioni, rilascio, legato
+  libreria.py    catalogo degli strumenti veri: scaricare (commit fissato, hash), importare SFZ e cartelle di WAV
+  esecutori.py   perform: le note scritte come le suonerebbe un batterista, un chitarrista... (funzioni pure)
   render.py      clip -> strumento -> effetti -> fader -> mandate/bus -> master; cache per traccia
   analyze.py     LUFS BS.1770, true peak, bande, stereo; BPM e tonalita' dei file; review della canzone
   visual.py      immagini per l'agente: arrangiamento, piano roll, forma d'onda + spettrogramma
@@ -106,6 +110,12 @@ Scelte non ovvie:
 - **Text to sing**: `generate_vocals` renderizza la base (canzone o clip) in un WAV, ACE-Step "lego" genera solo la
   voce; se il risultato somiglia ancora alla base (correlazione > 0.35) o viene da ComfyUI (audio -> audio) la voce
   si separa con UVR/Demucs prima di finire sulla traccia nuova.
+- **Strumenti veri** (`sampled`): i campioni stanno in `~/.medit/instruments/<id>/`, mai nel pacchetto ne' nel
+  documento, che tiene solo l'id. Se manca, suona il ripiego del catalogo e `review_song` lo dice. Quale
+  registrazione suona (round robin, random, chi strozza chi) si decide in `campioni._voci` da **tutte** le note
+  della clip, non dal tratto richiesto; la coda di una voce resta sotto `synth._CODA_MAX_S`: cosi' un pezzo
+  coincide col render intero. `libreria._http` e' l'unico punto in rete (sostituito nei test).
+- **`perform` riscrive le note** (e ci scrive dentro lo swing): e' una modifica come le altre, si annulla con undo.
 - **La voce e' uno strumento** (`voice`, `canto.py`): `sing` scrive note con `lyric`/`expr` su una traccia MIDI, il
   render canta frase per frase con una cache per frase (cambiare una nota rifa' solo la sua frase). `lyric`/`expr`
   restano fuori dal JSON se vuoti (`metadata vuoto_fuori`): le note normali e le chiavi della cache non cambiano.

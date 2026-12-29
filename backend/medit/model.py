@@ -30,7 +30,7 @@ MIDI_EXTS = {".mid", ".midi"}
 
 TRACK_KINDS = ("midi", "audio", "bus")
 CLIP_KINDS = ("midi", "audio")
-INSTRUMENT_TYPES = ("synth", "fm", "pluck", "drums", "sampler", "voice")
+INSTRUMENT_TYPES = ("synth", "fm", "pluck", "drums", "sampler", "sampled", "voice")
 
 # tavolozza delle tracce: si sceglie in ordine, l'utente la cambia a piacere
 TRACK_COLORS = ("#e05a5a", "#e0915a", "#d9c24f", "#7bc96f", "#4fb8a8", "#4f8fd9",
@@ -140,7 +140,8 @@ class Note:
     """Una nota. Sulle tracce con lo strumento ``voice`` porta anche la sillaba da cantare
     (``lyric``; "-" = continua la vocale della nota prima, un melisma) e i segni di
     espressione (``expr``: ``v`` vibrato, ``/`` attacco scivolato dal basso, ``'`` respiro
-    prima, ``0`` niente vibrato). Accenti e piano stanno nella velocity."""
+    prima, ``0`` niente vibrato). Accenti e piano stanno nella velocity. Con uno strumento ``sampled``
+    ``expr`` e' l'articolazione della nota ("staccato", "pizzicato"...)."""
     pitch: int = 60
     start: float = 0.0     # beat dall'inizio della clip
     length: float = 1.0    # beat

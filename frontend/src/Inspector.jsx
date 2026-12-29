@@ -121,8 +121,9 @@ export function Instrument({ track, catalog, run }) {
       {open && <div className="params">
         {Object.entries(spec).map(([k, d]) => {
           const v = params[k] ?? d.default
+          if (k === 'instrument') return null
           if (typeof d.default === 'string' || k === 'osc1' || k === 'osc2' || k === 'filter') {
-            const opts = k === 'filter' ? ['lowpass', 'highpass', 'bandpass', 'none'] : ['saw', 'square', 'triangle', 'sine', 'noise']
+            const opts = d.choices || (k === 'filter' ? ['lowpass', 'highpass', 'bandpass', 'none'] : ['saw', 'square', 'triangle', 'sine', 'noise'])
             return <Field key={k} label={k}><select value={v} onChange={e => run('set_instrument', { track: track.id, params: { [k]: e.target.value } })}>
               {opts.map(o => <option key={o}>{o}</option>)}</select></Field>
           }

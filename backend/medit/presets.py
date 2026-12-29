@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 
 from . import effects as fx
-from . import synth
+from . import libreria, synth
 
 SOUNDS: dict[str, dict] = {
     # ---- tastiere
@@ -198,6 +198,25 @@ for _nome, _g in _CALIBRAZIONE.items():
 
 
 CHAINS: dict[str, dict] = {
+    "guitar clean amp": {"desc": "clean tube combo with a touch of chorus and room (dry electric guitars)",
+                         "effects": [{"type": "compressor", "params": {"threshold_db": -24.0, "ratio": 2.5, "makeup_db": 2.0}},
+                                     {"type": "amp", "params": {"model": "clean", "drive": 0.25, "treble": 1.5}},
+                                     {"type": "chorus", "params": {"mix": 0.18}},
+                                     {"type": "reverb", "params": {"mix": 0.12}}]},
+    "guitar crunch amp": {"desc": "British crunch, breaks up when played hard: rock, blues, indie",
+                          "effects": [{"type": "amp", "params": {"model": "crunch", "drive": 0.5, "mid": 1.5}},
+                                      {"type": "reverb", "params": {"mix": 0.08}}]},
+    "guitar metal amp": {"desc": "tight high gain into a closed 4x12: metal, hard rock, trap metal",
+                         "effects": [{"type": "gate", "params": {}},
+                                     {"type": "amp", "params": {"model": "metal", "drive": 0.7, "bass": 1.5, "mid": -2.0}}]},
+    "bass amp": {"desc": "tube bass amp and 8x10 cabinet: weight and growl for a recorded bass",
+                 "effects": [{"type": "compressor", "params": {"threshold_db": -22.0, "ratio": 4.0, "makeup_db": 3.0}},
+                             {"type": "amp", "params": {"model": "bass", "drive": 0.35, "mix": 0.7}}]},
+    "real drums": {"desc": "parallel glue and a little room for a recorded kit",
+                   "effects": [{"type": "transient", "params": {}},
+                               {"type": "compressor", "params": {"threshold_db": -16.0, "ratio": 3.0, "attack_ms": 20.0,
+                                                                 "release_ms": 120.0, "makeup_db": 2.0, "mix": 0.6}},
+                               {"type": "reverb", "params": {"mix": 0.07}}]},
     "vocal": {"desc": "clean modern vocal: cut lows, presence, de-ess, compress",
               "effects": [{"type": "eq", "params": {"low_cut": 90.0, "mid_gain": -2.0, "mid_freq": 300.0,
                                                     "mid2_gain": 2.5, "mid2_freq": 3500.0, "high_gain": 2.0}},
@@ -320,6 +339,8 @@ CHAINS: dict[str, dict] = {
 
 # famiglie per il browser dei preset (UI): voce pulita, rap, sperimentale, spazi, strumenti, bus, master
 _CATEGORIE = {
+    "guitar clean amp": "instrument", "guitar crunch amp": "instrument", "guitar metal amp": "instrument", "bass amp": "instrument",
+    "real drums": "instrument",
     "vocal": "voice clean", "vocal natural": "voice clean", "vocal pop": "voice clean", "vocal tuned": "voice clean",
     "vocal podcast": "voice clean", "vocal rap": "voice rap", "vocal trap": "voice rap", "vocal hard tune": "voice rap",
     "vocal robot": "voice experimental", "radio": "voice experimental", "lofi": "voice experimental",
@@ -380,7 +401,7 @@ def sound(name: str) -> dict:
     if name in SOUNDS:
         return SOUNDS[name]
     low = name.lower()
-    for k, v in {**SOUNDS, **u}.items():
+    for k, v in {**SOUNDS, **libreria.suoni(), **u}.items():
         if k.lower() == low:
             return v
     raise ValueError(f"unknown sound {name!r}; available: {', '.join(list(SOUNDS) + list(u))}")
@@ -399,6 +420,10 @@ def describe_sounds() -> list[dict]:
     u = _utente()["sounds"]
     out = [{"name": k, "type": v["type"], "category": v.get("category", ""), "desc": v.get("desc", ""), "user": False}
            for k, v in SOUNDS.items()]
+    # gli strumenti veri si elencano solo se ci sono: quelli da scaricare li mostra list_instruments
+    ci = libreria.installati()
+    out += [{"name": k, "type": v["type"], "category": v["category"], "desc": v["desc"], "user": False}
+            for k, v in libreria.suoni().items() if v["params"]["instrument"] in ci]
     out += [{"name": k, "type": v["type"], "category": v.get("category", "mine"), "desc": v.get("desc", ""), "user": True}
             for k, v in u.items()]
     return out
@@ -418,7 +443,7 @@ def save_sound(name: str, kind: str, params: dict, desc: str = "", category: str
     name = name.strip()
     if not name:
         raise ValueError("a sound needs a name")
-    if name in SOUNDS:
+    if name in SOUNDS or name in libreria.suoni():
         raise ValueError(f"{name!r} is a built-in sound: pick another name")
     synth.validate(kind, params)
     d = _utente()

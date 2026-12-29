@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio_io, canto, synth
+from . import audio_io, campioni, canto, synth
 from . import effects as fx
 from .model import Clip, Project, Track, to_dict
 
@@ -75,8 +75,9 @@ def _swing(beat: float, swing: float) -> float:
     return beat
 
 
-def clip_note_events(project: Project, clip: Clip, sr: int) -> list[tuple[int, int, float, int]]:
-    """Note della clip in campioni assoluti, con loop, trasposizione e swing."""
+def clip_note_events(project: Project, clip: Clip, sr: int, tecniche: bool = False) -> list[tuple]:
+    """Note della clip in campioni assoluti, con loop, trasposizione e swing. Con ``tecniche``
+    (strumenti ``sampled``) ogni nota porta anche la sua articolazione."""
     if clip.muted or not clip.notes or clip.length <= 0:
         return []
     L = clip.loop_length if clip.loop_length > 0 else clip.length
@@ -97,7 +98,8 @@ def clip_note_events(project: Project, clip: Clip, sr: int) -> list[tuple[int, i
             s1 = beat_sample(project, inizio + durata, sr)
             p = n.pitch + clip.transpose
             if 0 <= p <= 127:
-                out.append((s0, max(1, s1 - s0), float(p), int(n.velocity)))
+                e = (s0, max(1, s1 - s0), float(p), int(n.velocity))
+                out.append((*e, n.expr) if tecniche else e)
     return out
 
 
@@ -142,10 +144,15 @@ def clear_cache() -> None:
         _PIENE.clear()
         _PARZIALI.clear()
     synth.clear_cache()
+    campioni.svuota()
+
+
+# uno strumento registrato entra nelle chiavi della cache come un file: installarlo rifa' la traccia
+_STRUMENTO = "strumento:"
 
 
 def _asset_firma(project: Project, ids: set[str], base_dir: str | None) -> list:
-    out = []
+    out = [campioni.firma(i[len(_STRUMENTO):]) for i in sorted(ids) if i.startswith(_STRUMENTO)]
     for a in project.assets:
         if a.id in ids:
             p = resolve(a.path, base_dir)
@@ -163,6 +170,8 @@ def _asset_usati(track: Track) -> set[str]:
         if par.get("asset"):
             ids.add(par["asset"])
         ids.update((par.get("map") or {}).values())
+    if track.instrument and track.instrument.type == "sampled":
+        ids.add(_STRUMENTO + str(track.instrument.params.get("instrument", "")))
     return ids
 
 
@@ -290,7 +299,7 @@ def render_track_dry(project: Project, track: Track, sr: int, n: int, base_dir: 
             if inst.type == "voice":
                 y = canto.render_clip(project, clip, inst.params, n, sr, hash_seed(track.id, clip.id))
             else:
-                ev = clip_note_events(project, clip, sr)
+                ev = clip_note_events(project, clip, sr, inst.type == "sampled")
                 if not ev:
                     continue
                 y = synth.render_notes(inst.type, inst.params, ev, n, sr, carica, seed=hash_seed(track.id, clip.id))
@@ -595,6 +604,7 @@ def _inizio_processo() -> None:
     """Nei processi del pre-render: priorita' bassa (il play e la UI vengono prima) e una cache
     di note piccola (ogni blocco si fa una volta)."""
     synth._NOTE_MAX = 50_000_000
+    campioni._CAMPIONI_MAX = 120_000_000
     with contextlib.suppress(Exception):
         if sys.platform == "win32":
             import ctypes
@@ -879,7 +889,7 @@ def _dry_tratto(project: Project, track: Track, sr: int, a: int, n: int, base_di
             if inst.type == "voice":
                 y = canto.render_clip(project, clip, inst.params, n, sr, hash_seed(track.id, clip.id), start=a)
             else:
-                ev = clip_note_events(project, clip, sr)
+                ev = clip_note_events(project, clip, sr, inst.type == "sampled")
                 if not ev:
                     continue
                 y = synth.render_notes(inst.type, inst.params, ev, n, sr, carica, seed=hash_seed(track.id, clip.id),

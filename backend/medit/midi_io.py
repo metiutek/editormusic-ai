@@ -68,7 +68,7 @@ def export(project: Project, path: str, tracks: list[str] | None = None) -> dict
             continue
         mt = mido.MidiTrack()
         mt.append(mido.MetaMessage("track_name", name=tr.name or tr.id, time=0))
-        batteria = tr.instrument is not None and tr.instrument.type == "drums"
+        batteria = tr.role == "drums" or (tr.instrument is not None and tr.instrument.type == "drums")
         if batteria:
             ch = 9
         else:

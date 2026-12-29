@@ -34,6 +34,7 @@ from . import __version__, ai, audio_io, cloud, comfy, memoria, presets, progett
 from . import analyze as analyze_mod
 from . import domande as domande_mod
 from . import effects as fx
+from . import libreria
 from .store import EditError, Store
 from .estensioni import GUIDA_MUSICA
 
@@ -43,7 +44,7 @@ FM, corde pizzicate, batteria, sampler), tracce audio, bus di effetti, master.
 
 Flusso: project_create (bpm, key, mode) -> structure (intro/strofa/ritornello...)
 -> add_drums / add_chords / add_bassline / add_arpeggio / add_melody (oppure
-add_clip + add_notes) -> suoni (set_instrument, list_sounds) -> effetti
+add_clip + add_notes) -> suoni (set_instrument, list_sounds) -> perform -> effetti
 (add_effect, apply_chain, add_bus + set_send) -> preview + analyze_mix ->
 review_song -> auto_master -> export_audio (solo se l'utente lo chiede).
 
@@ -76,6 +77,28 @@ guardata e' una parte non fatta.
    (fill_every), crash a inizio sezione; intro e outro piu' leggere.
 6. Ripeti senza riscrivere: copy_bars (una sezione intera), duplicate_clip,
    loop_bars su una clip.
+
+== STRUMENTI VERI: UNA BASE UNO STRUMENTO ALLA VOLTA ==
+I suoni "real ..." sono registrazioni di strumenti veri (piano, Rhodes, chitarre,
+bassi, batterie, archi, fiati), suonate dal PC. Lavora come un produttore:
+1. list_instruments: cosa c'e' e cosa si puo' scaricare. instrument_install
+   scarica (gratis, peso in MB nella lista): chiedi prima all'utente.
+2. Una traccia per volta: batteria, basso, accordi, melodia, colori. Scrivi le
+   note, poi perform(clip) le fa suonare come un musicista (pennate vere sulle
+   corde, note fantasma, rullate di hi-hat, pedale, respiri), poi preview e
+   analyze_mix(track=) prima di passare alla traccia dopo.
+3. perform una volta sola per clip e dopo aver finito le note: riscrive le note.
+   Rifarlo con un altro stile = undo, poi perform. Le clip ripetute si duplicano
+   prima e si eseguono con seed diversi: due battute identiche suonano finte.
+4. Velocity = tocco, non volume: 35-50 appena sfiorato, 65-95 normale, 100+
+   accento. Cambia anche il timbro. Per il volume c'e' set_track.
+5. Articolazioni: set_instrument(params={"articulation": "pizzicato"}) per la
+   traccia, expr sulla singola nota. Archi e fiati: legato=true sulle linee;
+   basso: perform style="slides" con glide=0.08.
+6. Chitarra elettrica e basso sono registrati asciutti: vogliono una catena amp
+   ("guitar clean amp", "guitar crunch amp", "guitar metal amp", "bass amp").
+   Metal: due tracce uguali con seed diverso, pan -0.9 e +0.9.
+7. Resta nell'estensione dello strumento (review_song segnala le note mute).
 
 == VOCE CHE CANTA (sing) ==
 sing mette una voce sulla base, a tempo: scrivi solo cosa cantare, il resto lo
@@ -466,8 +489,37 @@ def list_sounds(category: str | None = None) -> list:
 
 
 @_strumento()
+def list_instruments(category: str | None = None) -> list:
+    """Real recorded instruments: which are installed, which can be downloaded (size in MB), articulations,
+    license. Use one as a sound: add_track(sound="real piano"). category: keys, guitar, bass, drums, strings,
+    lead, pluck."""
+    return [{k: v for k, v in x.items() if k != "credit"} for x in libreria.elenco() if category in (None, x["category"])]
+
+
+@_strumento()
+async def instrument_install(instrument: str, articulations: list[str] | None = None) -> dict:
+    """Download a real instrument of list_instruments to this computer (once, for every song). It uses disk
+    space and network: tell the user the size and ask first. articulations = only some of them (smaller)."""
+    try:
+        return await _off(libreria.installa, instrument, lambda x: None, articulations)
+    except libreria.LibreriaError as exc:
+        raise EditError(str(exc)) from exc
+
+
+@_strumento()
+async def instrument_import(path: str, name: str | None = None, category: str | None = None) -> dict:
+    """Turn the user's own samples into an instrument: an .sfz file, or a folder of recordings whose file
+    names say the note (Violin_A3_f_rr1.wav) or the drum (kick, snare, hat, clap...). Files are copied.
+    category: keys, guitar, bass, drums, strings, lead, pluck, pad."""
+    try:
+        return await _off(libreria.importa, path, name, category)
+    except libreria.LibreriaError as exc:
+        raise EditError(str(exc)) from exc
+
+
+@_strumento()
 def instrument_params(type: str = "synth") -> dict:
-    """Parameters of an instrument type (synth, fm, pluck, drums, sampler) with defaults and meaning,
+    """Parameters of an instrument type (synth, fm, pluck, drums, sampler, sampled) with defaults and meaning,
     to shape a sound with set_instrument(params=...)."""
     if type not in synth.DEFAULTS:
         raise EditError(f"unknown instrument type {type!r}; available: {', '.join(synth.DEFAULTS)}")
@@ -649,6 +701,18 @@ def fix_timing(clip: str, grid: float = 0.25, strength: float = 1.0, max_shift: 
 def humanize(clip: str, timing: float = 0.015, velocity: float = 8, seed: int = 0, project: str | None = None) -> dict:
     """Small random timing (beats) and velocity changes so a part sounds played, not programmed."""
     return _store(project).humanize(clip, timing, velocity, seed)
+
+
+@_strumento()
+def perform(target: str, player: str | None = None, style: str = "", feel: str = "tight", amount: float = 0.6,
+            seed: int = 0, project: str | None = None) -> dict:
+    """Play a clip (or every clip of a track) like a musician instead of a grid. Rewrites the notes once:
+    call it after writing them, undo before trying another style. player (default from the instrument):
+    drums (groove = accents, ghost notes, two hands only; straight), hats (trap rolls with velocity ramps),
+    guitar (strum, fingerpicking, muted, power, as written: chords become fingerings on six strings),
+    bass (fingered, slides), keys (natural, pedal, rolled), strings, winds (legato, breaths).
+    feel: tight, laid back, pushed. amount 0 = flawless session player ... 1 = loose live take."""
+    return _store(project).perform(target, player, style, feel, amount, seed)
 
 
 @_strumento()

@@ -1,0 +1,370 @@
+"""Strumenti veri: lettura SFZ, campionatore, libreria, esecutori, amplificatore. Solo campioni sintetici."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from medit import analyze, campioni, effects, esecutori, libreria, render, sfz, synth
+from medit.model import Note, to_dict
+from medit.store import EditError
+
+SR = 22050
+
+
+def tono(hz, s=1.0, amp=0.3, sr=SR):
+    return (amp * np.sin(2 * np.pi * hz * np.arange(int(s * sr)) / sr)).astype(np.float32)
+
+
+def metti(id_, testo, files, **m):
+    """Uno strumento finto gia' installato."""
+    d = campioni.cartella() / id_
+    d.mkdir(parents=True, exist_ok=True)
+    for nome, x in files.items():
+        sf.write(str(d / nome), x, SR, subtype="FLOAT")
+    (d / "i.sfz").write_text(testo, encoding="utf-8")
+    man = {"sound": id_, "category": "keys", "programs": {"sustain": "i.sfz"}, "default": "sustain", **m}
+    (d / campioni.MANIFESTO).write_text(json.dumps(man), encoding="utf-8")
+    campioni.svuota()
+    return {"instrument": id_}
+
+
+def suona(par, ev, s=1.5, start=0, sr=SR, seed=0):
+    return campioni.suona(par, ev, int(s * sr), sr, seed, start)
+
+
+def hz(x, sr=SR):
+    y = x.mean(0) if x.ndim == 2 else x
+    f = np.abs(np.fft.rfft(y * np.hanning(len(y)), 1 << 18))
+    return np.fft.rfftfreq(1 << 18, 1 / sr)[int(f.argmax())]
+
+
+def rms(x):
+    return float(np.sqrt(np.mean(np.square(x))))
+
+
+# ---- SFZ -------------------------------------------------------------------
+
+def test_sfz_eredita_e_include():
+    testi = {"a.sfz": '#define $V 5\n<control> default_path=S/ set_cc7=90\n<global> ampeg_release=0.$V // nota\n'
+                      '<group> lovel=1 hivel=60\n#include "b.sfz"\n<group> lovel=61\n<region> sample=due suoni.wav key=c#4\n'
+                      '<curve> curve_index=9 v000=0 v127=0.5',
+             "b.sfz": "<region> sample=uno.wav lokey=60 hikey=61 /* via */ pitch_keycenter=60"}
+    d = sfz.leggi("a.sfz", testi.__getitem__)
+    a, b = d["regions"]
+    assert a["_path"] == "S/uno.wav" and a["hivel"] == "60" and a["ampeg_release"] == "0.5" and a["pitch_keycenter"] == "60"
+    assert b["_path"] == "S/due suoni.wav" and "hivel" not in b and sfz.nota(b["pitch_keycenter"]) == 61
+    assert d["curves"] == {9: {0: 0.0, 127: 0.5}} and d["control"]["set_cc7"] == "90"
+
+
+@pytest.mark.parametrize("cattivo", ["../../fuori.wav", "C:/Windows/x.wav", "/etc/passwd"])
+def test_sfz_non_esce_dalla_cartella(cattivo):
+    with pytest.raises(sfz.SfzError):
+        sfz.leggi("a.sfz", {"a.sfz": f"<region> sample={cattivo}"}.__getitem__)
+
+
+# ---- campionatore ----------------------------------------------------------
+
+def test_intonazione_e_strati():
+    p = metti("a", "<global> amp_veltrack=0\n<region> sample=p.wav hivel=80 pitch_keycenter=69\n"
+                   "<region> sample=f.wav lovel=81 pitch_keycenter=69", {"p.wav": tono(440), "f.wav": tono(880)})
+    assert hz(suona(p, [(0, SR, 69.0, 50)])) == pytest.approx(440, abs=1)
+    assert hz(suona(p, [(0, SR, 69.0, 110)])) == pytest.approx(880, abs=1)     # forte = un'altra registrazione
+    assert hz(suona(p, [(0, SR, 76.0, 50)])) == pytest.approx(659.3, abs=1.5)
+
+
+def test_salire_di_altezza_non_fa_aliasing():
+    p = metti("a", "<region> sample=a.wav pitch_keycenter=60", {"a.wav": tono(7000)})
+    alto = suona(p, [(0, SR // 3, 72.0, 127)], 0.4)       # 14 kHz non ci sta: deve sparire, non tornare giu' a 8 kHz
+    assert rms(alto) < 0.02 * rms(suona(p, [(0, SR // 3, 60.0, 127)], 0.4))
+
+
+def test_round_robin_a_turno_e_uguale_a_pezzi():
+    files = {f"{i}.wav": tono(300 * i, 0.2) for i in (1, 2, 3)}
+    p = metti("a", "".join(f"<region> sample={i}.wav key=60 seq_length=3 seq_position={i} loop_mode=one_shot\n" for i in (1, 2, 3)), files)
+    ev = [(int(i * 0.3 * SR), 2000, 60.0, 100) for i in range(5)]
+    intero = suona(p, ev)
+    freq = [hz(intero[:, int(i * 0.3 * SR):int((i * 0.3 + 0.2) * SR)]) for i in range(5)]
+    assert freq == pytest.approx([300, 600, 900, 300, 600], abs=8)
+    a = int(0.75 * SR)
+    np.testing.assert_allclose(suona(p, ev, 0.75, a)[:, :SR // 2], intero[:, a:a + SR // 2], atol=1e-6)
+
+
+def test_random_mai_due_volte_di_fila():
+    p = metti("a", "<region> sample=1.wav hirand=0.5 loop_mode=one_shot\n<region> sample=2.wav lorand=0.5 loop_mode=one_shot",
+              {"1.wav": tono(300, 0.1), "2.wav": tono(600, 0.1)})
+    pp = {**synth.SAMPLED_DEFAULTS, **p, "_sr": SR}
+    scelte = [v[2].path for v in campioni._voci([(i * 5000, 100, 60.0, 90) for i in range(12)], pp, 3)]
+    assert len(scelte) == 12 and len(set(scelte)) == 2
+    assert not any(a == b == c for a, b, c in zip(scelte, scelte[1:], scelte[2:]))
+
+
+def test_hat_chiuso_strozza_quello_aperto():
+    p = metti("a", "<region> sample=o.wav key=46 group=1 off_by=1 loop_mode=one_shot\n"
+                   "<region> sample=c.wav key=42 group=1 off_by=1 loop_mode=one_shot",
+              {"o.wav": tono(3000, 1.0), "c.wav": tono(900, 0.05)}, category="drums")
+    libero, chiuso = suona(p, [(0, 100, 46.0, 100)]), suona(p, [(0, 100, 46.0, 100), (SR // 4, 100, 42.0, 100)])
+    coda = slice(int(0.4 * SR), int(0.8 * SR))
+    assert rms(chiuso[:, coda]) < 0.01 * rms(libero[:, coda])
+
+
+def test_rilascio_giro_e_smorzatore():
+    p = metti("a", "<group> ampeg_release=0.05 loop_mode=loop_continuous loop_start=2205 loop_end=6614\n<region> sample=a.wav\n"
+                   "<group> trigger=release loop_mode=one_shot\n<region> sample=r.wav", {"a.wav": tono(500, 0.4), "r.wav": tono(2000, 0.1)})
+    x = suona(p, [(0, SR, 60.0, 110)], 2)
+    tenuta, dopo = x[:, int(0.6 * SR):int(0.95 * SR)], x[:, SR:int(1.1 * SR)]
+    assert rms(tenuta) > 0.05 and hz(tenuta) == pytest.approx(500, abs=3)       # oltre la fine del file
+    assert rms(suona({**p, "release_noise": 0}, [(0, SR, 60.0, 110)], 2)[:, int(1.06 * SR):]) < 0.1 * rms(dopo)
+
+
+def test_legato_e_glide():
+    p = metti("a", "<region> sample=a.wav pitch_keycenter=60 ampeg_release=0.05", {"a.wav": tono(400, 3)})
+    ev = [(0, int(0.55 * SR), 60.0, 100), (SR // 2, SR // 2, 72.0, 100)]
+    m = suona({**p, "glide": 0.2}, ev)
+    meta = hz(m[:, int(0.57 * SR):int(0.63 * SR)])
+    assert 430 < meta < 770 and hz(m[:, int(0.75 * SR):SR]) == pytest.approx(800, abs=6)
+    staccato = suona(p, [(0, SR // 4, 60.0, 100), (SR // 2, SR // 2, 72.0, 100)])
+    np.testing.assert_allclose(suona({**p, "glide": 0.2}, [(0, SR // 4, 60.0, 100), (SR // 2, SR // 2, 72.0, 100)]), staccato, atol=1e-6)
+
+
+def test_articolazione_per_nota(store):
+    metti("viole", "<region> sample=a.wav", {"a.wav": tono(300)}, category="strings", programs={"sustain": "i.sfz", "pizzicato": "p.sfz"})
+    d = campioni.cartella() / "viole"
+    (d / "p.sfz").write_text("<region> sample=b.wav", encoding="utf-8")
+    sf.write(str(d / "b.wav"), tono(1200), SR)
+    campioni.svuota()
+    store.add_track(sound="viole", name="V")
+    store.add_clip("V", bars=1, notes=[{"pitch": 60, "start": 0, "length": 1}, {"pitch": 60, "start": 2, "length": 1, "expr": "pizz"}])
+    x = render.render(store.project, None)
+    assert hz(x[:, 2000:9000]) == pytest.approx(300, abs=4) and hz(x[:, SR + 2000:SR + 9000]) == pytest.approx(1200, abs=4)
+    with pytest.raises(EditError, match="sustain, pizzicato"):
+        store.set_instrument("V", params={"articulation": "tremolo"})
+
+
+def test_render_a_pezzi_uguale_all_intero(store):
+    metti("lungo", "<region> sample=a.wav loop_mode=one_shot", {"a.wav": tono(300, 15)})
+    store.add_track(sound="lungo", name="L")
+    store.add_clip("L", bars=1, notes=[["C4", 0, 1, 100]])
+    t, sr = store.project.tracks[0], store.project.sample_rate
+    intero = render.render_track_dry(store.project, t, sr, sr * 14, None)
+    render.clear_cache()
+    for a in (0, sr * 7, sr * 9, sr * 12):               # la coda piu' lunga finisce dentro il limite del render
+        np.testing.assert_allclose(render._dry_tratto(store.project, t, sr, a, sr, None), intero[:, a:a + sr], atol=1e-6)
+
+
+def test_senza_strumento_suona_il_ripiego_e_avvisa(store):
+    r = store.add_track(sound="real piano", name="P")
+    assert "73 MB" in r["not_installed"]
+    store.add_clip("P", bars=1, notes=[["C4", 0, 2, 100]])
+    assert rms(render.render(store.project, None)) > 0.001
+    assert "missing_instrument" in [w["code"] for w in analyze.review(store.project, None)]
+    prima = render._dry_key(store.project, store.project.tracks[0], SR, 0, 10, None)
+    metti("grand-piano", "<region> sample=a.wav hikey=50", {"a.wav": tono(300)})
+    assert render._dry_key(store.project, store.project.tracks[0], SR, 0, 10, None) != prima      # niente cache vecchia
+    assert "out_of_range" in [w["code"] for w in analyze.review(store.project, None)]
+
+
+# ---- libreria --------------------------------------------------------------
+
+def test_installa_solo_cio_che_serve(monkeypatch, tmp_path):
+    def wav(x):
+        f = tmp_path / "t.wav"
+        sf.write(str(f), x, SR)
+        return f.read_bytes()
+    repo = {"P/x.sfz": b"<region> sample=../S/A.wav key=36\n<region> sample=../S/mai.wav key=38 locc20=1", "S/a.wav": wav(tono(100)),
+            "S/mai.wav": wav(tono(200)), "README.md": b"ciao"}
+    chiesti = []
+
+    def http(url, timeout=60.0):
+        if "git/trees" in url:
+            return json.dumps({"tree": [{"path": k, "type": "blob", "size": len(v), "sha": hashlib.sha1(b"blob %d\0" % len(v) + v).hexdigest()}
+                                        for k, v in repo.items()]}).encode()
+        chiesti.append(url.split("/sha/")[1])
+        return repo[chiesti[-1]] if not rotto else b"rotto"
+    rotto = True
+    monkeypatch.setattr(libreria, "_http", http)
+    monkeypatch.setitem(libreria.CATALOGO, "finto", {"sound": "real finto", "desc": "", "category": "drums", "fallback": "808 kit", "mb": 1,
+                                                     "repo": "x/y", "sha": "sha", "programs": {"sticks": "P/x.sfz"}, "credit": "io", "license": "CC0"})
+    with pytest.raises(libreria.LibreriaError, match="corrupted"):
+        libreria.installa("finto", lambda x: None)
+    assert "finto" not in libreria.installati()          # a meta' non compare
+    rotto = False
+    chiesti.clear()
+    r = libreria.installa("finto", lambda x: None)
+    assert sorted(chiesti) == ["P/x.sfz", "S/a.wav"] and r["installed"]        # maiuscole sbagliate comprese
+    x = campioni.suona({"instrument": "finto"}, [(0, 4000, 36.0, 105)], SR, SR)
+    assert rms(x) > 0.01
+
+
+def test_importa_cartelle(tmp_path):
+    d = tmp_path / "kit"
+    d.mkdir()
+    for n, h in (("Kick 01", 60), ("Kick 02", 80), ("Snare_rr1", 200), ("Snare_rr2", 210), ("Closed Hat", 5000), ("boh", 1)):
+        sf.write(str(d / f"{n}.wav"), tono(h, 0.2), SR)
+    r = libreria.importa(str(d), "Mio kit")
+    assert r["not_used"] == ["boh.wav"] and libreria.installati()["mio-kit"]["category"] == "drums"
+    pr = campioni.programma("mio-kit")[0]
+    assert sorted(k for k, v in pr.per_tasto.items() if v) == [36, 38, 42] and len(pr.per_tasto[38]) == 2 and len(pr.per_tasto[36]) == 1
+    s = tmp_path / "vln"
+    s.mkdir()
+    for n in ("Vln_A3_p", "Vln_A3_f", "Vln_C#5_p", "Vln_C#5_f"):
+        sf.write(str(s / f"{n}.wav"), tono(220), SR)
+    libreria.importa(str(s), "Vln", "strings")
+    pr = campioni.programma("vln")[0]
+    assert {r.center for r in pr.per_tasto[60]} == {57} and {r.center for r in pr.per_tasto[70]} == {73}
+    assert [(r.lovel, r.hivel) for r in sorted(pr.per_tasto[57], key=lambda r: r.lovel)] == [(0, 64), (65, 127)]
+    with pytest.raises(libreria.LibreriaError):
+        libreria.importa(str(tmp_path / "manca"))
+
+
+def test_catalogo_coerente():
+    from medit import presets
+    for k, c in libreria.CATALOGO.items():
+        assert c["mb"] > 0 and len(c["sha"]) == 40 and c["license"] and c["credit"], k
+        assert c["category"] in libreria.CATEGORIE and presets.sound(c["fallback"]) and presets.sound(c["sound"])["type"] == "sampled"
+    assert not any(s["name"].startswith("real ") for s in presets.describe_sounds())       # non installati: non in elenco
+
+
+# ---- esecutori -------------------------------------------------------------
+
+def beat(bars=4):
+    return [{"pitch": p, "start": b * 4 + s, "length": 0.2, "velocity": 100} for b in range(bars)
+            for p, ss in ((36, (0, 2)), (38, (1, 3)), (42, [i / 2 for i in range(8)]), (49, (1,))) for s in ss]
+
+
+def test_batterista_due_mani_accenti_fantasmi():
+    a = esecutori.esegui(beat(), "drums", seed=1)
+    assert a == esecutori.esegui(beat(), "drums", seed=1) != esecutori.esegui(beat(), "drums", seed=2)
+    for t in range(16):
+        assert len([n for n in a if abs(n["start"] - t) < 0.06 and n["pitch"] != 36 and n["velocity"] > 50]) <= 2
+    hat = [n for n in a if n["pitch"] == 42]
+    forti = np.mean([n["velocity"] for n in hat if abs(n["start"] - round(n["start"])) < 0.1])
+    assert forti > np.mean([n["velocity"] for n in hat if abs(n["start"] - round(n["start"])) > 0.3]) + 4
+    fantasmi = [n for n in a if n["pitch"] == 38 and n["velocity"] < 55]
+    assert fantasmi and not [n for n in esecutori.esegui(beat(), "drums", "straight") if n["pitch"] == 38 and n["velocity"] < 55]
+
+
+def test_feel_sposta_il_rullante():
+    def ritardo(feel):
+        return np.mean([n["start"] - round(n["start"]) for n in esecutori.esegui(beat(8), "drums", "straight", feel=feel) if n["pitch"] == 38])
+    assert ritardo("pushed") < ritardo("tight") < ritardo("laid back")
+
+
+def test_rullate_trap():
+    h = [{"pitch": 42, "start": i / 2, "length": 0.2, "velocity": 90} for i in range(32)]
+    a = esecutori.esegui(h, "hats", bpm=140)
+    passi = np.diff([n["start"] for n in a])
+    assert len(a) > 40 and passi.min() < 0.17 and passi.max() <= 0.51
+
+
+@pytest.mark.parametrize("accordo", [(40, 47, 52, 55), (48, 52, 55), (45, 48, 52, 55), (53, 57, 60, 64), (46, 50, 53), (50, 54, 57, 61)])
+def test_chitarra_diteggiature_possibili(accordo):
+    t = esecutori.diteggia(frozenset(p % 12 for p in accordo), accordo[0] % 12)
+    premuti = [f for f in t if f]
+    suoni = [a + f for a, f in zip(esecutori._CORDE, t) if f is not None]
+    assert max(premuti) - min(premuti) <= 3 and {p % 12 for p in suoni} == {p % 12 for p in accordo}
+    assert suoni[0] % 12 == accordo[0] % 12 and len(suoni) >= 4
+
+
+def test_pennate_su_e_giu():
+    a = esecutori.esegui([{"pitch": p, "start": 0, "length": 4, "velocity": 95} for p in (48, 52, 55)], "guitar", bpm=100)
+    gruppi = [[n for n in a if t - 0.05 < n["start"] < t + 0.2] for t in (0, 1.5)]
+    giu, su = ([n["pitch"] for n in sorted(g, key=lambda n: n["start"])] for g in gruppi)
+    assert giu == sorted(giu) and su == sorted(su, reverse=True) and len(giu) > len(su) >= 3
+    assert 0.02 < max(n["start"] for n in gruppi[0]) - min(n["start"] for n in gruppi[0]) < 0.2
+
+
+def test_basso_una_nota_per_volta_e_scivolate():
+    n = [{"pitch": 36 + (i % 3), "start": i, "length": 1.0, "velocity": 95} for i in range(8)] + [{"pitch": 48, "start": 0, "length": 1, "velocity": 90}]
+    a = esecutori.esegui(n, "bass")
+    assert len(a) == 8 and all(x["start"] + x["length"] <= y["start"] + 0.02 for x, y in zip(a, a[1:]))
+    b = esecutori.esegui(n, "bass", "slides", quanto=1)
+    assert any(x["start"] + x["length"] > y["start"] + 0.02 for x, y in zip(b, b[1:]))
+
+
+def test_perform_nello_store(store):
+    store.add_drums(bars=2, humanize=0, track="D")
+    prima = [to_dict(n) for n in store.project.tracks[0].clips[0].notes]
+    r = store.perform("D", feel="laid back")
+    assert r["player"] == "drums" and [to_dict(n) for n in store.project.tracks[0].clips[0].notes] != prima
+    store.undo()
+    assert [to_dict(n) for n in store.project.tracks[0].clips[0].notes] == prima
+    with pytest.raises(EditError, match="rolls"):
+        store.perform("D", player="hats", style="boh")
+    store.project.tracks[0].clips[0].notes = [Note(pitch=42, start=0.0, length=0.1)]
+    assert store.perform("D")["notes"][0] == 1
+
+
+def test_add_drums_tiene_il_kit_vero(store):
+    metti("kit", "<region> sample=a.wav key=36", {"a.wav": tono(60)}, category="drums")
+    store.add_track(sound="kit", name="K")
+    store.add_drums("trap", track="K")
+    assert store.project.tracks[0].instrument.params["instrument"] == "kit"
+
+
+# ---- amplificatore ---------------------------------------------------------
+
+def test_amplificatore_satura_taglia_e_tiene_il_livello():
+    x = np.stack([tono(220, 1, 0.14)] * 2).astype(float)
+
+    def spettro(modello, drive):
+        p = {k: v["default"] for k, v in effects.REGISTRY["amp"]["params"].items()}
+        y = effects.fx_amp(x, SR, {**p, "model": modello, "drive": drive}, None)
+        f = np.abs(np.fft.rfft(y[0, 2000:] * np.hanning(y.shape[-1] - 2000)))
+        q = np.fft.rfftfreq(y.shape[-1] - 2000, 1 / SR)
+        return y, float(np.sqrt((f[(q > 300) & (q < 4000)] ** 2).sum() / (f[(q > 200) & (q < 240)] ** 2).sum()))
+    (pulito, a), (metal, b) = spettro("clean", 0.1), spettro("metal", 0.8)
+    assert b > 5 * a                                     # armoniche
+    assert 0.3 < rms(metal) / rms(pulito) < 3            # piu' guadagno non vuol dire piu' volume
+    acuto = np.stack([tono(9000, 1, 0.01)] * 2).astype(float)
+    p = {k: v["default"] for k, v in effects.REGISTRY["amp"]["params"].items()}
+    assert rms(effects.fx_amp(acuto, SR, {**p, "model": "clean", "drive": 0}, None)) < 0.2 * rms(acuto)
+
+
+def test_strumenti_mcp(tmp_path, monkeypatch):
+    import asyncio
+
+    from medit import mcp_server as ms
+    from medit.store import Store
+    s = Store.create(name="t", bpm=100, key="C", mode="major", sample_rate=SR, path=str(tmp_path / "s.json"))
+    monkeypatch.setattr(ms, "_current", [s])
+    assert {"id", "installed", "mb", "articulations"} <= set(ms.list_instruments("strings")[0])
+    d = tmp_path / "k"
+    d.mkdir()
+    sf.write(str(d / "kick.wav"), tono(60), SR)
+    r = asyncio.run(ms.instrument_import(str(d), "Botto"))
+    assert r["installed"] and "Botto" in [x["name"] for x in ms.list_sounds("drums")]
+    ms.add_track(sound="Botto", name="B")
+    ms.add_drums(track="B", bars=1)
+    assert ms.perform("B")["player"] == "drums"
+    with pytest.raises(EditError, match="unknown instrument"):
+        asyncio.run(ms.instrument_install("theremin"))
+
+
+def test_api_scarica_in_background(monkeypatch):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from medit import api
+    fatti = []
+
+    def finta(id_, stampa):
+        fatti.append(id_)
+        stampa("half")
+        raise libreria.LibreriaError("no network")
+    monkeypatch.setattr(libreria, "installa", finta)
+    c = TestClient(api.app)
+    assert c.post("/api/instruments/theremin").status_code == 404
+    assert c.post("/api/instruments/rhodes").status_code == 200
+    for _ in range(100):
+        j = c.get("/api/instruments").json()
+        if not j["job"]["running"]:
+            break
+        time.sleep(0.02)
+    assert fatti == ["rhodes"] and j["job"] == {"running": "", "log": "half", "error": "no network"}
+    assert len(j["instruments"]) == len(libreria.CATALOGO)

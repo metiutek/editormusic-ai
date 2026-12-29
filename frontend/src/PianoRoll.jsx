@@ -16,7 +16,7 @@ const LO = 21, HI = 108
 
 function PianoRoll({ project, clip, track, run, player, grid, setGrid, spb, onClose, height }) {
   const bpb = (project.time_sig[0] * 4) / project.time_sig[1]
-  const drums = track?.instrument_type === 'drums'
+  const drums = track?.instrument_type === 'drums' || (track?.instrument_type === 'sampled' && track.role === 'drums')
   const voce = track?.instrument_type === 'voice'
   const [sillaba, setSillaba] = useState(null)   // { k, testo }: la sillaba che si sta scrivendo
   const [notes, setNotes] = useState(() => notesFromList(clip.note_list))

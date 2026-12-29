@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, ace, ai, audio_io, cloud, comandi, comfy, conversazioni, diffsinger, voce, domande, estensioni, llm, memoria, presets, render, synth, theory
+from . import __version__, ace, ai, audio_io, cloud, comandi, comfy, conversazioni, diffsinger, voce, domande, estensioni, libreria, llm, memoria, presets, render, synth, theory
 from . import canto, progetti, raccolte
 from . import chat as chat_mod
 from . import effects as fx
@@ -54,7 +54,7 @@ OPS = {
     "save_sound", "add_bus", "set_send",
     "add_clip", "add_audio", "import_audio", "set_clip", "split_clip", "duplicate_clip", "remove_clip",
     "copy_bars", "insert_bars", "delete_bars", "remove_asset",
-    "add_notes", "set_notes", "remove_notes", "edit_notes", "transpose", "quantize", "humanize", "fit_to_scale",
+    "add_notes", "set_notes", "remove_notes", "edit_notes", "transpose", "quantize", "humanize", "perform", "fit_to_scale",
     "fix_timing",
     "add_chords", "add_bassline", "add_arpeggio", "add_melody", "add_drums", "sing",
     "add_section", "set_section", "remove_section", "structure",
@@ -318,6 +318,10 @@ def _scelte(tipo: str, param: str) -> list[str] | None:
         return None
     if param == "timbre":
         return ["", "auto", *(m["name"] for m in voce.modelli())]
+    if param == "articulation":
+        return ["", *dict.fromkeys(a for m in libreria.installati().values() for a in m["programs"])]
+    if param == "instrument":
+        return list(libreria.installati())
     if param == "engine":
         return ["auto", *canto.MOTORI]
     if param == "voicebank":
@@ -1024,6 +1028,36 @@ def singer_installa() -> dict:
     _SINGER.update(running=True, log=[], error="", done=False)
     threading.Thread(target=_singer_lavoro, daemon=True).start()
     return singer_stato()
+
+
+_LIBRERIA: dict = {"running": "", "log": "", "error": ""}
+
+
+def _libreria_lavoro(id_: str) -> None:
+    try:
+        libreria.installa(id_, lambda x: _LIBRERIA.update(log=x))
+        S.prerender()               # le tracce che suonavano il ripiego ora hanno lo strumento
+    except (libreria.LibreriaError, OSError) as exc:
+        _LIBRERIA["error"] = str(exc)
+    finally:
+        _LIBRERIA["running"] = ""
+
+
+@app.get("/api/instruments")
+def strumenti_veri() -> dict:
+    return {"instruments": libreria.elenco(), "job": dict(_LIBRERIA), "sounds": presets.describe_sounds()}
+
+
+@app.post("/api/instruments/{id_}")
+def strumento_installa(id_: str) -> dict:
+    """Scarica uno strumento della libreria in background: lo stato si legge da GET."""
+    if _LIBRERIA["running"]:
+        raise HTTPException(409, f"already downloading {_LIBRERIA['running']}")
+    if id_ not in libreria.CATALOGO:
+        raise HTTPException(404, f"unknown instrument {id_!r}")
+    _LIBRERIA.update(running=id_, log="", error="")
+    threading.Thread(target=_libreria_lavoro, args=(id_,), daemon=True).start()
+    return {"job": dict(_LIBRERIA)}
 
 
 @app.get("/api/applio")

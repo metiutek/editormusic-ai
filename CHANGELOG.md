@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Strumenti veri**: nuovo motore `sampled` che suona registrazioni di strumenti come un campionatore
+  professionale (strati di intensita', round robin, articolazioni per traccia e per nota, campioni di rilascio,
+  legato e glide, hi-hat che si strozza). 23 strumenti liberi da scaricare (`list_instruments`,
+  `instrument_install`, pannello Sound > Real instruments, `medit instruments`) e i propri da importare, SFZ o
+  cartelle di WAV (`instrument_import`).
+- **`perform`**: una parte scritta sulla griglia suonata come un musicista (batteria, hi-hat trap, chitarra,
+  basso, tasti, archi, fiati), con `feel` avanti, a tempo o rilassato.
+- **Effetto `amp`**: preamplificatore a valvole, toni e cassa microfonata per chitarra e basso, con quattro
+  catene pronte, piu' una per le batterie registrate.
+- `add_drums` su una traccia con un kit registrato non lo sostituisce piu' con uno sintetico.
 - **Nuovo promo, pagina e README**: video con una traccia house scritta da medit e cinque canzoni generate
   con ACE-Step, sei canzoni diverse in sei generi da ascoltare sul sito, configurazione per Codex e VS Code, numero degli strumenti MCP coerente ovunque.
 - **`medit update`** (o `medit upgrade`): con l'installazione dalla repo scarica le novita' e ricompila

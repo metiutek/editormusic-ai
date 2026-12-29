@@ -7,6 +7,7 @@ import { MiniNotes, Waveform } from './Arrange.jsx'
 import { Knob, useWidth } from './FxPanel.jsx'
 import Icon from './Icons.jsx'
 import { Measures } from './Inspector.jsx'
+import RealInstruments from './Strumenti.jsx'
 import { rangeFor, titleCase } from './util.js'
 
 // valori "dal vivo" mentre si gira una manopola; si azzerano quando arriva lo stato nuovo
@@ -218,11 +219,14 @@ export function SoundPanel({ track, catalog, run }) {
   const params = track.instrument_params || {}
   const spec = catalog.instruments?.[tipo] || {}
   const [live, setLive] = useLive(track.instrument_params)
+  const [veri, setVeri] = useState(false)
+  const [nuovi, setNuovi] = useState(null)       // l'elenco dopo uno scaricamento: il catalogo e' di prima
+  const suoni = nuovi || catalog.sounds || []
   const cats = {}
-  for (const s of catalog.sounds || []) (cats[s.category] ||= []).push(s)
+  for (const s of suoni) (cats[s.category] ||= []).push(s)
   const si = ch => run('set_instrument', { track: track.id, params: ch })
   const voci = Object.entries(spec)
-  const scelte = voci.filter(([k, d]) => typeof d.default === 'string' || ['osc1', 'osc2', 'filter'].includes(k))
+  const scelte = voci.filter(([k, d]) => k !== 'instrument' && typeof d.default === 'string' || ['osc1', 'osc2', 'filter'].includes(k))
   const boole = voci.filter(([, d]) => typeof d.default === 'boolean')
   const numeri = voci.filter(([k, d]) => typeof d.default === 'number' && !['osc1', 'osc2', 'filter'].includes(k))
   return (
@@ -230,19 +234,21 @@ export function SoundPanel({ track, catalog, run }) {
       <div className="row">
         <Icon name="piano" size={14} />
         <select value={track.instrument} onChange={e => run('set_instrument', { track: track.id, sound: e.target.value })}>
-          {!catalog.sounds?.some(s => s.name === track.instrument) && <option value={track.instrument}>{track.instrument}</option>}
+          {!suoni.some(s => s.name === track.instrument) && <option value={track.instrument}>{track.instrument}</option>}
           {Object.entries(cats).map(([c, list]) => <optgroup key={c} label={c}>
             {list.map(s => <option key={s.name} value={s.name}>{s.name}{s.user ? ' ★' : ''}</option>)}</optgroup>)}
         </select>
         <span className="hint">engine: {tipo}</span>
+        <button className={veri ? 'on' : ''} onClick={() => setVeri(!veri)}>Real instruments</button>
         <span className="grow" />
         <button onClick={() => { const n = prompt('Name of your sound'); if (n) run('save_sound', { name: n, track: track.id }) }}>Save as my sound</button>
       </div>
+      {veri && <RealInstruments track={track} run={run} onSounds={setNuovi} onClose={() => setVeri(false)} />}
       {scelte.length > 0 && <div className="sound-choices">{scelte.map(([k, d]) => {
         // le scelte le manda il server (per la voce: i modelli di Applio in "timbre")
         const opts = d.choices || (k === 'filter' ? ['lowpass', 'highpass', 'bandpass', 'none'] : ['saw', 'square', 'triangle', 'sine', 'noise'])
         const v = params[k] ?? d.default
-        if (opts.length > 5 || k === 'timbre') {
+        if (opts.length > 5 || k === 'timbre' || k === 'articulation') {
           const tutte = opts.includes(v) ? opts : [v, ...opts]
           return <label key={k} className={'seg' + (k === 'timbre' ? ' voice-who' : '')} title={d.desc}>
             <span className="hint">{k === 'timbre' ? 'Voice' : titleCase(k)}</span>

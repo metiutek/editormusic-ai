@@ -45,7 +45,7 @@ _ESCLUSI = {"open_ui", "close_ui", "project_create", "project_open"}
 
 # strumenti che non toccano il documento: fuori dal lucchetto dell'editor
 # (una domanda aspetta l'utente, un server MCP puo' metterci minuti)
-SENZA_LOCK = {"ask_user", "preview", "analyze_mix", "analyze_audio", "review_song", "get_notes", "memory",
+SENZA_LOCK = {"list_instruments", "instrument_install", "instrument_import", "ask_user", "preview", "analyze_mix", "analyze_audio", "review_song", "get_notes", "memory",
               "remember", "forget", "list_sounds", "list_effects", "list_chains", "instrument_params",
               "music_reference", "snapshots", "compare_versions", "system_info",
               "use_skill", "read_skill_file", "list_skills", "ai_status", "ai_services", "voice_models",

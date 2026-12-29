@@ -13,7 +13,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.signal import lfilter, resample_poly
 
-from . import render, theory
+from . import campioni, libreria, render, theory
 from .model import Project
 
 BANDS = (("sub", 20, 60), ("bass", 60, 250), ("low_mid", 250, 500), ("mid", 500, 2000),
@@ -444,6 +444,23 @@ def review(project: Project, base_dir: str | None, mix: np.ndarray | None = None
                 if registro and (t.role == "bass" or "bass" in t.name.lower()) and min(registro) + c.transpose > 60:
                     W.append(_w("bass_high", f"the bass on {t.name!r} plays above C4: it will not carry the low end",
                              "transpose_notes(semitones=-12)", clip=c.id))
+    for t in project.tracks:
+        if t.instrument and t.instrument.type == "sampled":
+            id_ = str(t.instrument.params.get("instrument", ""))
+            if campioni.manifesto(id_) is None:
+                W.append(_w("missing_instrument", f"{t.name!r} uses the real instrument {id_!r}, not installed here: "
+                         f"{libreria.ripiego(id_)!r} plays in its place", "instrument_install (ask the user first)", track=t.id))
+                continue
+            p = campioni.programma(id_, str(t.instrument.params.get("articulation") or ""))
+            if p:
+                lo, hi = p[0].estensione
+                mappa, salto = p[1].get("map", {}), 12 * int(t.instrument.params.get("octave") or 0)
+                note = [n.pitch + c.transpose for c in t.clips for n in c.notes]
+                fuori = [x for x in note if not lo <= mappa.get(str(x), x) + salto <= hi]
+                if fuori:
+                    W.append(_w("out_of_range", f"{len(fuori)} of {len(note)} notes on {t.name!r} are outside the real "
+                             f"instrument ({theory.pitch_name(lo)}-{theory.pitch_name(hi)}) and stay silent",
+                             "transpose or set_notes", track=t.id))
     for a in project.assets:
         if not render.resolve(a.path, base_dir).is_file():
             W.append(_w("missing_file", f"audio file missing: {a.path}", "add_audio again, or remove the clip", asset=a.id))

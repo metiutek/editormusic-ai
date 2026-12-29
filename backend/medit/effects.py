@@ -314,6 +314,54 @@ def fx_distortion(x, sr, p, ctx):
     return y * _db(p["output_db"])
 
 
+# amplificatori: guadagno, passa-alto davanti, asimmetria, stadi, cassa (passa-alto, corpo, buco, presenza, taglio)
+_AMP = {
+    "clean": (6.0, 70.0, 0.08, 1, (75.0, (120.0, 2.5), (450.0, -2.0), (2800.0, 3.0), 5200.0)),
+    "crunch": (22.0, 110.0, 0.18, 2, (80.0, (125.0, 2.5), (420.0, -2.5), (2600.0, 4.5), 4700.0)),
+    "lead": (60.0, 140.0, 0.15, 2, (85.0, (130.0, 2.0), (450.0, -2.0), (2500.0, 5.0), 4500.0)),
+    "metal": (130.0, 190.0, 0.08, 3, (80.0, (110.0, 4.0), (480.0, -4.5), (3200.0, 5.0), 4800.0)),
+    "bass": (10.0, 30.0, 0.2, 1, (38.0, (75.0, 3.0), (380.0, -1.5), (1400.0, 2.5), 3600.0)),
+}
+
+
+def _filtra(x, sr, tipo, f, q=0.707, g=0.0):
+    if f >= sr * 0.45:
+        return x
+    b, a = biquad(tipo, f, q, sr, g)
+    return lfilter(b, a, x, axis=-1)
+
+
+def fx_amp(x, sr, p, ctx):
+    """Preamplificatore a valvole, toni e cassa microfonata. Le valvole lavorano a 4x: la saturazione
+    crea armoniche oltre l'udibile che a frequenza normale tornerebbero giu' stonate (aliasing)."""
+    from scipy.signal import resample_poly
+    n = x.shape[-1]
+    if n == 0:
+        return x
+    guadagno, taglio, asim, stadi, (hp, corpo, buco, presenza, lp) = _AMP[p["model"]]
+    k = 1 + guadagno * _f(p["drive"]) ** 1.5
+    y = _filtra(x, sr, "highpass", taglio)
+    y = resample_poly(y, 4, 1, axis=-1)
+    # il livello all'uscita segue quello all'ingresso di una chitarra tipica (-20 dBFS), non il guadagno
+    rif, polarizza = 0.14, np.tanh(asim)
+    for _ in range(stadi):
+        g = k ** (1 / stadi)
+        y = np.tanh(y * g + asim) - polarizza
+        y *= rif / max(1e-6, np.tanh(rif * g + asim) - polarizza)
+        y = _filtra(y, sr * 4, "highpass", 25.0)
+    y = resample_poly(y, 1, 4, axis=-1)[:, :n]
+    for tipo, f, g in (("lowshelf", 120.0, p["bass"]), ("peak", 650.0, p["mid"]), ("highshelf", 2200.0, p["treble"])):
+        if abs(g) > 0.05:
+            y = _filtra(y, sr, tipo, f, 0.7, g)
+    if p["cabinet"]:
+        y = _filtra(y, sr, "highpass", hp, 0.9)
+        for (f, g), q in ((corpo, 1.0), (buco, 0.8), (presenza, 1.1)):
+            y = _filtra(y, sr, "peak", f, q, g)
+        # un altoparlante da chitarra non suona gli acuti: e' cio' che rende musicale la distorsione
+        y = _filtra(_filtra(y, sr, "lowpass", lp, 0.54), sr, "lowpass", lp, 1.31)
+    return y * _db(p["output_db"])
+
+
 def fx_bitcrusher(x, sr, p, ctx):
     q = 2 ** max(1.0, p["bits"])
     y = np.round(x * q) / q
@@ -625,6 +673,13 @@ REGISTRY: dict[str, dict[str, Any]] = {
                                                                            choices=("soft", "tape", "hard", "fuzz", "fold")),
                               "tone": _P(12000.0, 500, 22050, "low-pass after the distortion", "Hz"),
                               "output_db": _P(-3.0, -24, 12, "output level", "dB"), "mix": MIX}},
+    "amp": {"fn": fx_amp, "group": "color", "desc": "Guitar and bass amplifier: tube preamp, tone controls and a miked "
+            "speaker cabinet. Makes a dry electric guitar or bass sound finished.",
+            "params": {"model": _P("crunch", desc="amplifier", type_="choice", choices=tuple(_AMP)),
+                       "drive": _P(0.5, 0, 1, "preamp gain"), "bass": _P(0.0, -12, 12, "bass control", "dB"),
+                       "mid": _P(0.0, -12, 12, "middle control", "dB"), "treble": _P(0.0, -12, 12, "treble control", "dB"),
+                       "cabinet": _P(True, desc="speaker cabinet and microphone", type_="bool"),
+                       "output_db": _P(0.0, -24, 12, "output level", "dB"), "mix": MIX}},
     "bitcrusher": {"fn": fx_bitcrusher, "group": "color", "desc": "Bit crusher: digital grit.",
                    "params": {"bits": _P(8.0, 1, 16, "bit depth"), "downsample": _P(4.0, 1, 32, "sample-rate reduction"),
                               "mix": MIX}},
