@@ -4,27 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>medit — Free Open-Source AI Music Editor (DAW) &amp; MCP Server</title>
-<meta name="description" content="medit is a free, open-source AI music editor: a real DAW an AI agent can drive. Write chords, beats, bass, melodies and vocals, then mix and master — with Claude Code, Cursor or any MCP client.">
-<meta name="keywords" content="AI music editor, AI DAW, open source DAW, AI music generator, MCP server, Claude music, AI songwriting, beat maker, music production, mixing and mastering, piano roll, Auto-Tune, stem separation">
+<meta name="description" content="Free, open-source AI music editor you drive with words. Beats, chords, bass, melodies, mix and master with Claude Code, Cursor or Codex. Runs locally.">
 <link rel="canonical" href="https://metiutek.github.io/editormusic-ai/">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
-<meta name="theme-color" content="#16171c">
-<meta name="robots" content="index, follow">
-<meta name="author" content="metiu">
+<meta name="theme-color" content="#fff1dc">
+<meta name="author" content="Mattia Cibin (Metiu)">
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="medit">
-<meta property="og:title" content="medit — the open-source AI music editor you drive with words">
-<meta property="og:description" content="A real DAW an AI agent can use: chords, beats, bass, melodies, vocals, mixing and mastering. Free, local, MIT.">
+<meta property="og:title" content="medit — say it, hear it">
+<meta property="og:description" content="The free, open-source AI music editor you drive with words. Real tracks, real notes, 95+ MCP tools, runs on your computer.">
 <meta property="og:url" content="https://metiutek.github.io/editormusic-ai/">
 <meta property="og:image" content="https://metiutek.github.io/editormusic-ai/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="medit — open-source AI music editor and MCP server">
+<meta property="og:image:alt" content="medit: say it, hear it. The open-source AI music editor for Claude Code, Cursor and Codex">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="medit — the open-source AI music editor you drive with words">
-<meta name="twitter:description" content="A real DAW an AI agent can use. Compose, mix and master with Claude Code, Cursor or any MCP client.">
-<meta name="twitter:image" content="https://metiutek.github.io/editormusic-ai/social-preview.png">
 
 <script type="application/ld+json">
 {
@@ -37,42 +32,102 @@
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Digital audio workstation",
       "operatingSystem": "Windows, macOS, Linux",
-      "description": "Open-source AI music editor (DAW) and MCP server: tracks, MIDI, piano roll, built-in synths and drum kits, 31 effects, mixing and mastering, driven by an AI agent or by hand.",
+      "description": "Free, open-source AI music editor (DAW) and MCP server that an AI agent or a person can drive with the same operations.",
       "url": "https://metiutek.github.io/editormusic-ai/",
       "downloadUrl": "https://pypi.org/project/medit-mcp/",
       "softwareVersion": "0.4.0",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
-      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-      "codeRepository": "https://github.com/metiutek/editormusic-ai",
-      "author": { "@type": "Person", "name": "metiu", "url": "https://metiu.xyz" },
-      "programmingLanguage": ["Python", "JavaScript"],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "author": {
+        "@type": "Person",
+        "name": "Mattia Cibin (Metiu)",
+        "url": "https://metiu.xyz/"
+      },
       "image": "https://metiutek.github.io/editormusic-ai/social-preview.png",
+      "screenshot": "https://metiutek.github.io/editormusic-ai/medit-editor.webp",
       "featureList": [
-        "AI agent control through the Model Context Protocol (98 tools)",
+        "More than 95 music tools over the Model Context Protocol",
         "Chord progressions from roman numerals with voice leading",
-        "Drum patterns for 14 genres, bass lines, arpeggios, melodies",
-        "31 built-in synthesizer and drum sounds",
+        "Drum patterns for 14 genres, bass lines, arpeggios and melodies",
+        "31 built-in synthesizer and drum sounds, plus a sampler",
         "31 effects including Auto-Tune, EQ, compressor, reverb and true-peak limiter",
         "Automatic mastering to -14 LUFS",
         "Microphone recording with latency compensation",
+        "A singing voice for your lyrics",
         "Stem separation with Ultimate Vocal Remover or Demucs",
-        "AI song generation with ACE-Step and Stable Audio",
-        "MIDI import and export, WAV/FLAC/MP3/OGG export"
+        "AI song generation with ACE-Step",
+        "MIDI import and export, WAV, FLAC, MP3 and OGG export"
       ],
-      "sameAs": ["https://github.com/metiutek/editormusic-ai", "https://pypi.org/project/medit-mcp/"]
+      "sameAs": [
+        "https://github.com/metiutek/editormusic-ai",
+        "https://pypi.org/project/medit-mcp/"
+      ]
+    },
+    {
+      "@type": "VideoObject",
+      "name": "medit: from one sentence to a mastered song",
+      "description": "A house track is written track by track: drums, bass, chords, arpeggio and melody. The mix is measured and mastered, a note is moved by hand and undone, then the same chords are played in five genres. All the audio was made with medit.",
+      "thumbnailUrl": "https://metiutek.github.io/editormusic-ai/promo-poster.webp",
+      "contentUrl": "https://metiutek.github.io/editormusic-ai/promo.mp4",
+      "uploadDate": "2026-12-29T00:00:00+01:00",
+      "duration": "PT30S"
     },
     {
       "@type": "FAQPage",
       "mainEntity": [
-        { "@type": "Question", "name": "Is medit free?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes. medit is open source under the MIT license, with no account, subscription or watermark. Cloud services are optional and use your own key." } },
-        { "@type": "Question", "name": "Can Claude make music with medit?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Claude Code, Claude Desktop, Cursor, Codex and any Model Context Protocol client get 98 tools to compose, arrange, mix, master, analyze and export songs." } },
-        { "@type": "Question", "name": "Does medit need a GPU?",
-          "acceptedAnswer": { "@type": "Answer", "text": "No. The DAW, synthesizers, effects and analysis run on the CPU. Only the optional generative models (ACE-Step, Stable Audio, RVC, Demucs) benefit from a GPU." } },
-        { "@type": "Question", "name": "What formats can medit export?",
-          "acceptedAnswer": { "@type": "Answer", "text": "WAV, FLAC, MP3, OGG, MIDI and per-track stems." } }
+        {
+          "@type": "Question",
+          "name": "Is medit free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. It is MIT-licensed, with no account, subscription or watermark. Cloud services such as ElevenLabs or Replicate are optional and use your own key."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do I make music with Claude Code?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Run claude mcp add medit -- uvx medit-mcp, then ask in plain words: “write a lo-fi song in A minor at 80 BPM and master it”. Claude gets more than 95 tools to compose, arrange, mix, master and export, and it measures the result before it says it is done."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is medit an alternative to Suno or Udio?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It solves a different problem. Song generators return one finished audio file; medit writes notes, tracks and effects that you can change one by one. It can also generate whole sung songs with ACE-Step, on your own computer, and place them on a track."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is medit a free alternative to FL Studio, Ableton Live or GarageBand?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It covers the core: tracks, piano roll, built-in synths and drum kits, a sampler, recording, automation, mixer and mastering. It does not host VST plugins. Its focus is a song that you and an AI agent can both edit."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does medit need a GPU?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. The editor, synths, effects and analysis run on the CPU. Only the optional generative models want a GPU."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What can it import and export?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It imports WAV, MP3, FLAC, OGG, AIFF and MIDI, plus m4a and the audio of videos with ffmpeg. It exports WAV, FLAC, MP3, OGG, MIDI and one file per track."
+          }
+        }
       ]
     }
   ]
@@ -80,145 +135,151 @@
 </script>
 
 <style>
-  :root {
-    --bg: #16171c; --panel: #1f2028; --panel2: #272833; --line: #33354a;
-    --text: #e6e7ee; --dim: #9fa2b5; --accent: #5b8cff; --accent2: #ff6b9a;
-  }
+  @font-face { font-family: Anton; src: url(fonts/Anton-400.ttf); font-display: swap; }
+  :root { --ink: #14151c; --violet: #6a3dff; --pink: #ff6b9a; --cream: #fff1dc; --lime: #c9f24b; }
   * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  a { color: var(--accent); }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px; }
-  header.top { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; }
-  header.top .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px;
-                      color: var(--text); text-decoration: none; }
-  header.top nav a { color: var(--dim); text-decoration: none; margin-left: 18px; font-size: 15px; }
-  header.top nav a:hover { color: var(--text); }
-  .hero { padding: 56px 0 40px; text-align: center; }
-  .hero h1 { font-size: clamp(32px, 6vw, 56px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -0.02em; }
-  .hero h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
-                  -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .hero p.lead { font-size: clamp(17px, 2.4vw, 21px); color: var(--dim); max-width: 720px; margin: 0 auto 30px; }
-  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-  .btn { display: inline-block; padding: 12px 22px; border-radius: 10px; font-weight: 600; text-decoration: none;
-         border: 1px solid var(--line); color: var(--text); background: var(--panel); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px;
-        overflow-x: auto; font-size: 14.5px; text-align: left; }
-  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
-  .install { max-width: 560px; margin: 30px auto 0; }
-  section { padding: 44px 0; border-top: 1px solid var(--line); }
-  section h2 { font-size: clamp(24px, 3.4vw, 32px); margin: 0 0 22px; letter-spacing: -0.01em; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
-  .card h3 { margin: 0 0 8px; font-size: 18px; }
-  .card p { margin: 0; color: var(--dim); font-size: 15.5px; }
-  blockquote { margin: 0 0 14px; padding: 14px 18px; background: var(--panel2); border-left: 3px solid var(--accent2);
-               border-radius: 0 10px 10px 0; font-style: italic; }
-  table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
-  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-  th { color: var(--dim); font-weight: 600; }
-  .scroll { overflow-x: auto; }
-  details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin-bottom: 10px; }
-  summary { cursor: pointer; font-weight: 600; }
-  details p { color: var(--dim); margin: 10px 0 0; }
-  footer { padding: 34px 0 50px; color: var(--dim); font-size: 14.5px; border-top: 1px solid var(--line); text-align: center; }
-  @media (max-width: 560px) { header.top nav a:not(.gh) { display: none; } }
+  body { margin: 0; background: var(--cream); color: var(--ink); font: 18px/1.6 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .w { max-width: 1120px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+  img, video { display: block; max-width: 100%; height: auto; }
+  a { color: inherit; text-underline-offset: 3px; }
+  a:focus-visible, summary:focus-visible, pre:focus-visible { outline: 3px solid var(--violet); outline-offset: 3px; }
+  h1, h2 { font-family: Anton, Impact, sans-serif; font-weight: 400; text-transform: uppercase; line-height: 1.08; text-wrap: balance; margin: 0; }
+  h1 { font-size: clamp(46px, 8.6vw, 112px); }
+  h2 { font-size: clamp(34px, 5vw, 60px); }
+  h3 { margin: 0 0 4px; font-size: 20px; line-height: 1.3; }
+  p { margin: 0; max-width: 62ch; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; padding: 18px 0; font-weight: 600; }
+  nav .brand { display: flex; gap: 10px; align-items: center; font-weight: 800; font-size: 22px; text-decoration: none; margin-right: auto; }
+  nav a { text-decoration: none; } nav a:hover { text-decoration: underline; }
+  .hero { padding-top: 36px; }
+  .hero h1 span { color: var(--violet); }
+  .hero .lead { font-size: clamp(18px, 2.2vw, 23px); line-height: 1.5; margin: 22px 0 28px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 40px; }
+  .btn { padding: 13px 22px; border-radius: 12px; font-weight: 700; text-decoration: none; border: 2px solid var(--ink); }
+  .btn.p { background: var(--ink); color: #fff; } .btn:hover { background: var(--lime); color: var(--ink); }
+  .hero video { width: 100%; border-radius: 18px; }
+  section { padding-top: 84px; padding-bottom: 84px; }
+  .dark { background: var(--ink); color: #fff; } .dark p { color: #d5d7e2; }
+  .violet { background: var(--violet); color: #fff; }
+  .songs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 28px 32px; margin-top: 36px; }
+  .songs figure { margin: 0; border-top: 4px solid var(--violet); padding-top: 14px; min-width: 0; } .songs figcaption { font-weight: 800; font-size: 20px; } .songs p { font-size: 16px; margin: 2px 0 12px; }
+  audio { width: 100%; display: block; }
+  .scroll { overflow-x: auto; margin-top: 36px; } table { width: 100%; min-width: 620px; border-collapse: collapse; } th, td { text-align: left; padding: 14px 16px 14px 0; border-top: 2px solid var(--ink); vertical-align: top; } thead th, thead td { border: 0; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 32px; margin: 36px 0 0; padding: 0; list-style: none; }
+  .steps li { border-top: 4px solid var(--pink); padding-top: 16px; }
+  .shot { margin-top: 44px; border-radius: 14px; width: 100%; }
+  dl { display: grid; grid-template-columns: minmax(150px, 250px) 1fr; gap: 0 28px; margin: 36px 0 0; }
+  dt, dd { padding: 16px 0; border-top: 2px solid var(--ink); margin: 0; } dt { font-weight: 800; }
+  .cmds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 24px; margin-top: 36px; }
+  .cmds > div { min-width: 0; }
+  pre { margin: 8px 0 0; padding: 16px 18px; border-radius: 12px; background: var(--ink); color: #fff; overflow-x: auto; font: 15px/1.6 ui-monospace, "JetBrains Mono", Consolas, monospace; }
+  details { border-top: 2px solid var(--ink); padding: 18px 0; } summary { font-weight: 800; font-size: 20px; cursor: pointer; }
+  details p { margin-top: 10px; } .faq { margin-top: 32px; }
+  footer { padding: 36px 0 48px; font-size: 16px; } footer p { max-width: none; }
+  @media (max-width: 720px) { section { padding-top: 56px; padding-bottom: 56px; } dl { grid-template-columns: 1fr; } dd { border: 0; padding-top: 0; } }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <a class="brand" href="./"><img src="logo.svg" alt="" width="34" height="34"> medit</a>
-    <nav>
-      <a href="#features">Features</a>
-      <a href="#mcp">MCP</a>
-      <a href="#faq">FAQ</a>
-      <a class="gh" href="https://github.com/metiutek/editormusic-ai">GitHub</a>
-    </nav>
-  </header>
+<header class="w">
+  <nav aria-label="Main">
+    <a class="brand" href="./"><img src="logo.svg" alt="" width="34" height="34">medit</a>
+    <a href="#hear">Hear it</a><a href="#install">Install</a><a href="#faq">FAQ</a><a href="https://github.com/metiutek/editormusic-ai">GitHub</a>
+  </nav>
+</header>
 
-  <main>
-    <div class="hero">
-      <h1>The open-source <span>AI music editor</span> you drive with words</h1>
-      <p class="lead">medit is a real DAW — tracks, piano roll, synths, drums, effects, mixer — that an AI agent can use for you.
-        Ask for a song; watch the chords, beats, bass and melody appear; fix anything by hand. Free, local, MIT.</p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/metiutek/editormusic-ai#install--3-steps">Get started</a>
-        <a class="btn" href="https://github.com/metiutek/editormusic-ai">Star on GitHub</a>
-      </div>
-      <div class="install">
-<pre><code>uv tool install medit-mcp
-medit ui</code></pre>
-      </div>
-      <img src="medit-promo.gif" alt="medit demo: an AI agent writes and mixes a song in the DAW" width="640" height="360" style="max-width:100%;height:auto;border-radius:12px;margin-top:30px">
+<main>
+  <div class="w hero">
+    <h1>The music editor you <span>drive with words</span></h1>
+    <p class="lead">medit is a free, open-source AI music editor. Say what you want and Claude Code, Cursor or Codex writes it on real tracks, while you watch. Then grab the mouse and move any note.</p>
+    <div class="cta"><a class="btn p" href="#install">Install medit</a><a class="btn" href="https://github.com/metiutek/editormusic-ai">View on GitHub</a></div>
+    <video controls muted loop playsinline autoplay preload="metadata" poster="promo-poster.webp" width="1280" height="720" aria-label="Demo: a house track is written, mastered and edited from one sentence"><source src="promo.mp4" type="video/mp4"></video>
+    <p style="margin-top:12px;font-weight:600">Turn the sound on: every note in this video was made with medit.</p>
+  </div>
+
+  <section class="w" id="hear">
+    <h2>One song, six genres</h2>
+    <p style="margin-top:14px">Same chords and same melody each time. The drums, the playing style and the sounds change. Nothing here is a sample: medit synthesized it all.</p>
+    <div class="songs">
+      <figure><figcaption>House</figcaption><p>Drums, offbeat bass, supersaw chords, arpeggio and lead. 32 seconds.</p><audio controls preload="none" src="audio/house.mp3" aria-label="House version"></audio></figure>
+      <figure><figcaption>Lo-fi</figcaption><p>The same chords on dusty keys, with a sub bass.</p><audio controls preload="none" src="audio/lofi.mp3" aria-label="Lo-fi version"></audio></figure>
+      <figure><figcaption>Techno</figcaption><p>The same melody over an acid bass line.</p><audio controls preload="none" src="audio/techno.mp3" aria-label="Techno version"></audio></figure>
+      <figure><figcaption>Trap</figcaption><p>808 bass, bells and a harp.</p><audio controls preload="none" src="audio/trap.mp3" aria-label="Trap version"></audio></figure>
+      <figure><figcaption>Reggaeton</figcaption><p>Nylon guitar and marimba on a dembow beat.</p><audio controls preload="none" src="audio/reggaeton.mp3" aria-label="Reggaeton version"></audio></figure>
+      <figure><figcaption>Rock</figcaption><p>Finger bass, muted guitar and brass.</p><audio controls preload="none" src="audio/rock.mp3" aria-label="Rock version"></audio></figure>
     </div>
+  </section>
 
-    <section id="features">
-      <h2>A DAW and an AI agent, sharing the same buttons</h2>
-      <div class="grid">
-        <div class="card"><h3>Writes real, editable music</h3><p>Chords from roman numerals with voice leading, 14 drum genres, bass lines, arpeggios and melodies — as notes you can move, not a flat audio file.</p></div>
-        <div class="card"><h3>31 built-in sounds</h3><p>Pianos, e-piano, pads, strings, supersaw, 808, reese, acid, guitars, harp and 5 drum kits — synthesized locally, levels calibrated in LUFS.</p></div>
-        <div class="card"><h3>Mixing &amp; mastering</h3><p>31 effects — EQ, compressor, multiband, de-esser, reverb, delay, Auto-Tune, true-peak limiter — buses, sends, automation and one-click mastering to -14 LUFS.</p></div>
-        <div class="card"><h3>The agent measures what it can't hear</h3><p>Loudness, true peak, spectrum, piano-roll images and a song review that flags mud, clipping and wrong notes — with the tool that fixes each.</p></div>
-        <div class="card"><h3>Record and tune your voice</h3><p>Microphone recording with latency compensation, metronome and lyrics view; Auto-Tune, vocal chains and your own RVC voice model.</p></div>
-        <div class="card"><h3>Generative AI, local or cloud</h3><p>Whole sung songs with ACE-Step, loops with Stable Audio, stems with Ultimate Vocal Remover or Demucs, humming to MIDI.</p></div>
-      </div>
-    </section>
+  <section class="dark"><div class="w">
+    <h2>It writes notes, not a finished file</h2>
+    <ol class="steps">
+      <li><h3>Say what you want</h3><p>In the built-in assistant, or from the agent you already use.</p></li>
+      <li><h3>It writes real tracks</h3><p>Drums, bass, chords and melody land as notes in a piano roll. Every step undoes.</p></li>
+      <li><h3>It checks its own mix</h3><p>The agent measures loudness, peaks and wrong notes, then masters to -14 LUFS.</p></li>
+      <li><h3>You take the mouse</h3><p>Move a note, swap a sound, ride a fader, record your voice. Same song, same tools.</p></li>
+    </ol>
+    <img class="shot" src="medit-editor.webp" alt="The medit editor: drums, bass, chords, arpeggio and lead tracks above a piano roll with the melody" width="1600" height="900" loading="lazy">
+  </div></section>
 
-    <section id="examples">
-      <h2>Just ask</h2>
-      <blockquote>“Write a sad lo-fi song in A minor at 80 BPM: intro, verse, chorus. Dusty drums, Rhodes chords, a soft lead, then master it for Spotify.”</blockquote>
-      <blockquote>“The chorus needs to be bigger — double the melody an octave up and add a pad.”</blockquote>
-      <blockquote>“The bass is muddy, fix it.” · “Put natural Auto-Tune on my vocal.”</blockquote>
-    </section>
+  <section class="w">
+    <h2>What is inside</h2>
+    <dl>
+      <dt>Composition</dt><dd>Chords from symbols or roman numerals with voice leading, 14 drum genres, 9 bass styles, arpeggios, melodies and song structure with lyrics.</dd>
+      <dt>Sounds</dt><dd>31 built-in instruments: pianos, pads, strings, supersaw, 808, acid, guitars, harp and 5 drum kits. Plus a sampler for your own files.</dd>
+      <dt>Mix and master</dt><dd>31 effects with EQ, compressor, reverb, delay and a true-peak limiter. Buses, sends, automation and automatic mastering.</dd>
+      <dt>Your voice</dt><dd>Microphone recording with latency compensation, Auto-Tune, vocal chains and your own RVC voice model.</dd>
+      <dt>A singing voice</dt><dd>Write the lyrics and medit sings them on notes you can edit, syllable by syllable.</dd>
+      <dt>Generative AI</dt><dd>Whole sung songs with ACE-Step, loops with Stable Audio, stem separation with Ultimate Vocal Remover or Demucs, humming to MIDI.</dd>
+      <dt>95+ MCP tools</dt><dd>The same operations as the buttons, for any Model Context Protocol client.</dd>
+    </dl>
+  </section>
 
-    <section id="mcp">
-      <h2>Works with Claude Code, Cursor, Codex and any MCP client</h2>
-<pre><code>claude mcp add medit -- uvx medit-mcp</code></pre>
-<pre><code>{
-  "mcpServers": {
-    "medit": { "command": "uvx", "args": ["medit-mcp"] }
-  }
-}</code></pre>
-      <p style="color:var(--dim)">98 tools: compose, arrange, set instruments, add effects and buses, preview, analyze, review, master and export. With <code>medit ui</code> open, connect to <code>http://127.0.0.1:8780/mcp/</code> and watch the agent work on the timeline live.</p>
-    </section>
+  <section class="violet" id="install"><div class="w">
+    <h2>Install</h2>
+    <div class="cmds">
+      <div><h3>Editor in your browser</h3><p>With <a href="https://docs.astral.sh/uv/">uv</a> installed:</p><pre tabindex="0">uv tool install medit-mcp
+medit ui</pre></div>
+      <div><h3>Claude Code</h3><p>One line, nothing else to configure:</p><pre tabindex="0">claude mcp add medit -- uvx medit-mcp</pre></div>
+      <div><h3>Codex</h3><pre tabindex="0">codex mcp add medit -- uvx medit-mcp</pre></div>
+      <div><h3>Cursor and Claude Desktop</h3><pre tabindex="0">{ "mcpServers": { "medit": {
+  "command": "uvx", "args": ["medit-mcp"] } } }</pre></div>
+    </div>
+  </div></section>
 
-    <section id="compare">
-      <h2>How it compares</h2>
-      <div class="scroll">
-      <table>
-        <thead><tr><th></th><th>medit</th><th>AI song generators</th><th>Classic DAWs</th></tr></thead>
-        <tbody>
-          <tr><td>Editable result</td><td>✅ notes, tracks, effects</td><td>❌ one audio file</td><td>✅</td></tr>
-          <tr><td>AI agent does the work</td><td>✅ 100 MCP tools</td><td>✅ prompt only</td><td>❌</td></tr>
-          <tr><td>Automatic mix &amp; master</td><td>✅</td><td>❌</td><td>manual</td></tr>
-          <tr><td>Local, no subscription</td><td>✅</td><td>❌</td><td>depends</td></tr>
-          <tr><td>Open source</td><td>✅ MIT</td><td>❌</td><td>rarely</td></tr>
-        </tbody>
-      </table>
-      </div>
-    </section>
+  <section class="w">
+    <h2>How it compares</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Comparison table"><table>
+      <thead><tr><td></td><th scope="col">medit</th><th scope="col">AI song generators</th><th scope="col">Classic DAWs</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">What you get</th><td>Notes, tracks and effects</td><td>One audio file</td><td>Notes, tracks and effects</td></tr>
+        <tr><th scope="row">Who does the work</th><td>You, an AI agent, or both</td><td>The model</td><td>You</td></tr>
+        <tr><th scope="row">Mix and master</th><td>Automatic or by hand</td><td>Already baked in</td><td>By hand</td></tr>
+        <tr><th scope="row">Where it runs</th><td>Your computer, free and open source</td><td>Usually online, with a plan</td><td>Your computer, usually paid</td></tr>
+      </tbody>
+    </table></div>
+  </section>
 
-    <section id="faq">
-      <h2>FAQ</h2>
-      <details><summary>Is medit free?</summary><p>Yes. MIT license, no account, no subscription, no watermark. Cloud services (ElevenLabs, Replicate) are optional and use your own key.</p></details>
-      <details><summary>Can Claude make music with medit?</summary><p>Yes. Claude Code, Claude Desktop, Cursor, Codex and any Model Context Protocol client get 98 tools to compose, arrange, mix, master, analyze and export.</p></details>
-      <details><summary>Does it need a GPU?</summary><p>No. The DAW, synths, effects and analysis run on the CPU. Only the optional generative models want a GPU.</p></details>
-      <details><summary>What can it import and export?</summary><p>Imports WAV, MP3, FLAC, OGG, AIFF and MIDI (m4a and video audio with ffmpeg). Exports WAV, FLAC, MP3, OGG, MIDI and per-track stems.</p></details>
-      <details><summary>Which systems does it run on?</summary><p>Windows, macOS and Linux, with Python 3.10 or newer.</p></details>
-    </section>
-  </main>
+  <section class="w" id="faq" style="padding-top:0">
+    <h2>Questions</h2>
+    <div class="faq">
+      <details open><summary>Is medit free?</summary><p>Yes. It is MIT-licensed, with no account, subscription or watermark. Cloud services such as ElevenLabs or Replicate are optional and use your own key.</p></details>
+      <details><summary>How do I make music with Claude Code?</summary><p>Run <code>claude mcp add medit -- uvx medit-mcp</code>, then ask in plain words: “write a lo-fi song in A minor at 80 BPM and master it”. Claude gets more than 95 tools to compose, arrange, mix, master and export, and it measures the result before it says it is done.</p></details>
+      <details><summary>Is medit an alternative to Suno or Udio?</summary><p>It solves a different problem. Song generators return one finished audio file; medit writes notes, tracks and effects that you can change one by one. It can also generate whole sung songs with ACE-Step, on your own computer, and place them on a track.</p></details>
+      <details><summary>Is medit a free alternative to FL Studio, Ableton Live or GarageBand?</summary><p>It covers the core: tracks, piano roll, built-in synths and drum kits, a sampler, recording, automation, mixer and mastering. It does not host VST plugins. Its focus is a song that you and an AI agent can both edit.</p></details>
+      <details><summary>Does medit need a GPU?</summary><p>No. The editor, synths, effects and analysis run on the CPU. Only the optional generative models want a GPU.</p></details>
+      <details><summary>What can it import and export?</summary><p>It imports WAV, MP3, FLAC, OGG, AIFF and MIDI, plus m4a and the audio of videos with ffmpeg. It exports WAV, FLAC, MP3, OGG, MIDI and one file per track.</p></details>
+    </div>
+  </section>
+</main>
 
-  <footer>
-    medit is MIT-licensed open source ·
-    <a href="https://github.com/metiutek/editormusic-ai">GitHub</a> ·
-    <a href="https://pypi.org/project/medit-mcp/">PyPI</a> ·
-    sister projects <a href="https://github.com/metiutek/editorvideo-ai">vedit</a> (video) and
-    <a href="https://github.com/metiutek/editorimage-ai">pedit</a> (images)
-    <br><br>Made by <a href="https://metiu.xyz"><b>metiu</b></a>
-  </footer>
-</div>
+<footer class="dark"><div class="w">
+  <p>medit is MIT-licensed, made by <a href="https://metiu.xyz/">Metiu</a>. Same idea for images: <a href="https://metiutek.github.io/editorimage-ai/">pedit</a>. For video: <a href="https://github.com/metiutek/editorvideo-ai">vedit</a>.</p>
+  <p>Fox photo: <a href="https://www.rawpixel.com/image/6061306/free-public-domain-cc0-photo">rawpixel, CC0</a>. Title font: Anton, <a href="fonts/Anton-OFL.txt">OFL</a>.</p>
+</div></footer>
+<script>
+  // chi preferisce meno movimento fa partire il video da se'
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const v = document.querySelector('video'); v.autoplay = false; v.pause() }
+  // un ascolto alla volta
+  document.querySelectorAll('audio').forEach(a => a.addEventListener('play', () => document.querySelectorAll('audio').forEach(b => b !== a && b.pause())))
+</script>
 </body>
 </html>

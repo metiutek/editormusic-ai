@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Nuovo promo, pagina e README**: video con la musica scritta da medit, la stessa canzone in sei generi da
+  ascoltare sul sito, configurazione per Codex e VS Code, numero degli strumenti MCP coerente ovunque.
 - **`medit update`** (o `medit upgrade`): con l'installazione dalla repo scarica le novita' e ricompila
   l'interfaccia solo se serve. Con quella da PyPI dice il comando da lanciare.
 - **File browser su Windows con un disco illeggibile**: un'unita' con un file system che Windows non

@@ -13,7 +13,7 @@
   <a href="https://github.com/metiutek/editormusic-ai/actions/workflows/ci.yml"><img src="https://github.com/metiutek/editormusic-ai/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://pypi.org/project/medit-mcp/"><img src="https://img.shields.io/pypi/v/medit-mcp.svg?style=flat-square" alt="PyPI version"/></a>
   <a href="https://pypi.org/project/medit-mcp/"><img src="https://img.shields.io/pypi/pyversions/medit-mcp.svg?style=flat-square" alt="Python versions"/></a>
-  <img src="https://img.shields.io/badge/MCP%20tools-100-blueviolet?style=flat-square" alt="100 MCP tools"/>
+  <img src="https://img.shields.io/badge/MCP%20tools-95%2B-blueviolet?style=flat-square" alt="95+ MCP tools"/>
   <a href="https://glama.ai/mcp/servers/metiutek/editormusic-ai"><img src="https://glama.ai/mcp/servers/metiutek/editormusic-ai/badges/score.svg" alt="medit MCP server on Glama"/></a>
   <img src="https://img.shields.io/badge/runs-100%25%20local-brightgreen?style=flat-square" alt="Runs locally"/>
   <a href="https://github.com/metiutek/editormusic-ai/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"/></a>
@@ -21,7 +21,8 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/metiutek/editormusic-ai/main/docs/medit-promo.gif" alt="medit demo — an AI agent writes chords, drums, bass and melody in the DAW, then mixes and masters the song" width="640"/>
+  <a href="https://metiutek.github.io/editormusic-ai/"><img src="https://raw.githubusercontent.com/metiutek/editormusic-ai/main/docs/medit-promo.gif" alt="medit demo: a house track written from one sentence — drums, bass, chords, arpeggio and melody on real tracks, automatic mastering, a note moved by hand, then the same song in five genres" width="820"/></a><br/>
+  <a href="https://metiutek.github.io/editormusic-ai/"><b>▶ Watch it with sound</b></a> · <a href="https://metiutek.github.io/editormusic-ai/#hear"><b>Hear one song in six genres</b></a>
 </p>
 
 <p align="center">
@@ -32,6 +33,10 @@
   <a href="#faq">FAQ</a> ·
   <a href="https://github.com/metiutek/editormusic-ai/blob/main/README.it.md">🇮🇹 Italiano</a>
 </p>
+
+You have an 8-bar loop that has been on repeat since March. With medit you say what is missing — *"offbeat
+bass, supersaw chords, a catchy lead, then master it"* — and it lands on real tracks while you listen.
+Grab the mouse and move any note at any point.
 
 ## Why medit
 
@@ -47,6 +52,10 @@ the buttons, the built-in assistant and any MCP agent call the exact same operat
 - 🎤 **A voice that sings your lyrics** — `sing` puts a voice on the backing, in time, on the exact notes the agent writes (or on a melody medit composes on the chords). Syllables, consonant timing, vibrato and breaths are automatic; every syllable sits on a note you can edit in the piano roll.
 - 🤖 **Generative AI, local or cloud** — text to music (whole sung songs, ACE-Step), text to sing (a voice sung over your own backing track), loops (Stable Audio), stems (UVR/Demucs). No ComfyUI required: medit installs ACE-Step itself.
 - 🔒 **Runs on your machine** — no subscription, no upload, no watermark. MIT licensed.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/metiutek/editormusic-ai/main/docs/medit-editor.webp" alt="medit, the open-source AI music editor: drums, bass, chords, arpeggio and lead tracks above a piano roll" width="820"/>
+</p>
 
 ## Install — 3 steps
 
@@ -80,12 +89,28 @@ claude mcp add medit -- uvx medit-mcp                                    # its o
 claude mcp add --transport http medit-live http://127.0.0.1:8780/mcp/    # the song open in your browser
 ```
 
-**Claude Desktop, Cursor, Windsurf, VS Code, Codex** — add to the client's MCP config
+**Codex**
+
+```bash
+codex mcp add medit -- uvx medit-mcp
+```
+
+**Claude Desktop, Cursor, Windsurf** — add to the client's MCP config
 (`claude_desktop_config.json`, `.cursor/mcp.json`, …):
 
 ```json
 {
   "mcpServers": {
+    "medit": { "command": "uvx", "args": ["medit-mcp"] }
+  }
+}
+```
+
+**VS Code** (`.vscode/mcp.json`)
+
+```json
+{
+  "servers": {
     "medit": { "command": "uvx", "args": ["medit-mcp"] }
   }
 }
@@ -140,7 +165,7 @@ The built-in `medit-music` skill guides MCP and chat models through writing moti
 | | medit | AI song generators | Classic DAWs |
 |---|---|---|---|
 | Editable result (notes, tracks, effects) | ✅ | ❌ one audio file | ✅ |
-| An AI agent does the work | ✅ 100 MCP tools | ✅ prompt only | ❌ |
+| An AI agent does the work | ✅ 95+ MCP tools | ✅ prompt only | ❌ |
 | Mix & master to a loudness target | ✅ automatic + manual | ❌ | manual |
 | Runs locally, no subscription | ✅ | ❌ | depends |
 | Open source | ✅ MIT | ❌ | rarely |
@@ -151,7 +176,14 @@ The built-in `medit-music` skill guides MCP and chat models through writing moti
 are optional and use your own key.
 
 **Can Claude (or ChatGPT, Cursor, Codex) make music with it?** Yes — any client that speaks the
-Model Context Protocol gets 98 tools: compose, arrange, mix, master, analyze and export.
+Model Context Protocol gets more than 95 tools: compose, arrange, mix, master, analyze and export.
+
+**Is medit an alternative to Suno or Udio?** It solves a different problem: song generators return one
+finished audio file, medit writes notes, tracks and effects you can change one by one. It can also generate
+whole sung songs locally with ACE-Step and put them on a track.
+
+**Is it a free alternative to FL Studio, Ableton Live or GarageBand?** It covers the core — tracks, piano roll,
+synths, drum kits, sampler, recording, automation, mixer, mastering. It does not host VST plugins.
 
 **Does it need a GPU?** No. The DAW, synths, effects and analysis run on the CPU in numpy. Only the
 optional generative models (ACE-Step, Stable Audio, RVC, Demucs) want a GPU.
@@ -183,4 +215,4 @@ If medit is useful to you, a ⭐ helps other musicians and developers find it.
 
 [MIT license](https://github.com/metiutek/editormusic-ai/blob/main/LICENSE).
 
-<p align="center"><sub>Created by <a href="https://metiu.xyz/"><b>Mattia Cibin (Metiu)</b></a> — independent developer from Italy.</sub></p>
+<p align="center"><sub>Created by <a href="https://metiu.xyz/"><b>Mattia Cibin (Metiu)</b></a> — independent developer from Italy.<br/>Music in the demo: made with medit. Fox photo: <a href="https://www.rawpixel.com/image/6061306/free-public-domain-cc0-photo">rawpixel, CC0</a>.</sub></p>
