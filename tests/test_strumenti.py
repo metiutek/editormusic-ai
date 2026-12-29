@@ -630,3 +630,8 @@ def test_all_installazione_si_livellano_le_registrazioni_fuori_posto(tmp_path):
     assert len(livelli) == 1 and list(livelli.values())[0] == pytest.approx(-8.5, abs=0.8)
     v = [rms(suona({"instrument": r["id"]}, [(0, SR, float(sfz.nota(n, 60)), 100)], 1.0)) for n in ("E3", "F3", "G3")]
     assert 20 * np.log10(v[1] / v[0]) == pytest.approx(1.0, abs=0.9) and v[2] > v[0]
+
+
+def test_raddoppio_e_arrangiamento_anche_dall_editor():
+    from medit import api
+    assert {"arrange", "double_track"} <= api.OPS

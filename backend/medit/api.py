@@ -50,20 +50,20 @@ FRONTEND = _frontend_dir()
 
 # operazioni di editing esposte alla UI (nomi dei metodi di Store)
 OPS = {
-    "set_song", "add_track", "set_track", "remove_track", "duplicate_track", "double_track", "move_track", "set_instrument",
+    "set_song", "add_track", "set_track", "remove_track", "duplicate_track", "move_track", "set_instrument",
     "save_sound", "add_bus", "set_send",
     "add_clip", "add_audio", "import_audio", "set_clip", "split_clip", "duplicate_clip", "remove_clip",
     "copy_bars", "insert_bars", "delete_bars", "remove_asset",
     "add_notes", "set_notes", "remove_notes", "edit_notes", "transpose", "quantize", "humanize", "perform", "fit_to_scale",
     "fix_timing",
     "add_chords", "add_bassline", "add_arpeggio", "add_melody", "add_drums", "sing",
-    "add_section", "set_section", "remove_section", "structure", "arrange",
+    "add_section", "set_section", "remove_section", "structure",
     "add_effect", "update_effect", "remove_effect", "move_effect", "apply_chain", "save_chain", "set_master",
     "set_automation", "clear_automation", "balance_mix", "auto_master", "import_midi",
     "snapshot", "snapshots", "restore_snapshot", "delete_snapshot", "compare_versions",
     "get_notes", "undo", "redo",
 } | {"generate_song", "generate_audio", "generate_vocals", "separate_stems", "audio_to_midi", "convert_voice", "voice_cover",
-     "stem_engines"}
+     "stem_engines"} | {"arrange", "double_track"}
 
 # lavorano minuti (ComfyUI, rete, Demucs, Applio): fuori dal lucchetto della UI, lo Store
 # prende il suo solo per scrivere il risultato. Intanto l'editor resta usabile.
