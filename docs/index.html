@@ -71,11 +71,11 @@
     {
       "@type": "VideoObject",
       "name": "medit: from one sentence to a mastered song",
-      "description": "A house track is written track by track: drums, bass, chords, arpeggio and melody. The mix is measured and mastered, a note is moved by hand and undone, then the same chords are played in five genres. All the audio was made with medit.",
+      "description": "A house track is written track by track: drums, bass, chords, arpeggio and melody. The mix is measured and mastered, a note is moved by hand and undone, then five different songs, some of them sung, are generated in five genres.",
       "thumbnailUrl": "https://metiutek.github.io/editormusic-ai/promo-poster.webp",
       "contentUrl": "https://metiutek.github.io/editormusic-ai/promo.mp4",
       "uploadDate": "2026-12-29T00:00:00+01:00",
-      "duration": "PT30S"
+      "duration": "PT40S"
     },
     {
       "@type": "FAQPage",
@@ -192,20 +192,20 @@
     <h1>The music editor you <span>drive with words</span></h1>
     <p class="lead">medit is a free, open-source AI music editor. Say what you want and Claude Code, Cursor or Codex writes it on real tracks, while you watch. Then grab the mouse and move any note.</p>
     <div class="cta"><a class="btn p" href="#install">Install medit</a><a class="btn" href="https://github.com/metiutek/editormusic-ai">View on GitHub</a></div>
-    <video controls muted loop playsinline autoplay preload="metadata" poster="promo-poster.webp?v=2" width="1280" height="720" aria-label="Demo: a house track is written, mastered and edited from one sentence"><source src="promo.mp4?v=2" type="video/mp4"></video>
-    <p style="margin-top:12px;font-weight:600">Turn the sound on: every note in this video was made with medit.</p>
+    <video controls muted loop playsinline autoplay preload="metadata" poster="promo-poster.webp?v=3" width="1280" height="720" aria-label="Demo: a house track is written, mastered and edited from one sentence"><source src="promo.mp4?v=3" type="video/mp4"></video>
+    <p style="margin-top:12px;font-weight:600">Turn the sound on. The house track is written note by note and played by medit’s own synths. The songs after it are generated with ACE-Step, the model behind medit’s <code>generate_song</code>.</p>
   </div>
 
   <section class="w" id="hear">
-    <h2>One song, six genres</h2>
-    <p style="margin-top:14px">Same chords and same melody each time. The drums, the playing style and the sounds change. Nothing here is a sample: medit synthesized it all.</p>
+    <h2>Six songs, six genres</h2>
+    <p style="margin-top:14px">Each one is a different song, 40 seconds long, made from a line about the style and, for the sung ones, a few lines of lyrics. The model is ACE-Step 1.5, which medit runs on your own computer with <code>generate_song</code>.</p>
     <div class="songs">
-      <figure><img src="covers/house.webp" alt="Cover: a disco ball" width="480" height="480" loading="lazy"><figcaption>House</figcaption><p>Drums, offbeat bass, supersaw chords, arpeggio and lead. 32 seconds.</p><audio controls preload="none" src="audio/house.mp3" aria-label="House version"></audio></figure>
-      <figure><img src="covers/lofi.webp" alt="Cover: a cassette tape" width="480" height="480" loading="lazy"><figcaption>Lo-fi</figcaption><p>The same chords on dusty keys, with a sub bass.</p><audio controls preload="none" src="audio/lofi.mp3" aria-label="Lo-fi version"></audio></figure>
-      <figure><img src="covers/techno.webp" alt="Cover: a tunnel of rotating squares" width="480" height="480" loading="lazy"><figcaption>Techno</figcaption><p>The same melody over an acid bass line.</p><audio controls preload="none" src="audio/techno.mp3" aria-label="Techno version"></audio></figure>
-      <figure><img src="covers/trap.webp" alt="Cover: a subwoofer marked 808" width="480" height="480" loading="lazy"><figcaption>Trap</figcaption><p>808 bass, bells and a harp.</p><audio controls preload="none" src="audio/trap.mp3" aria-label="Trap version"></audio></figure>
-      <figure><img src="covers/reggaeton.webp" alt="Cover: a palm tree at sunset over equalizer bars" width="480" height="480" loading="lazy"><figcaption>Reggaeton</figcaption><p>Nylon guitar and marimba on a dembow beat.</p><audio controls preload="none" src="audio/reggaeton.mp3" aria-label="Reggaeton version"></audio></figure>
-      <figure><img src="covers/rock.webp" alt="Cover: an electric guitar and a lightning bolt" width="480" height="480" loading="lazy"><figcaption>Rock</figcaption><p>Finger bass, muted guitar and brass.</p><audio controls preload="none" src="audio/rock.mp3" aria-label="Rock version"></audio></figure>
+      <figure><img src="covers/house.webp" alt="Cover: a disco ball" width="480" height="480" loading="lazy"><figcaption>House</figcaption><p>Piano house, 124 BPM, F minor.</p><audio controls preload="none" src="audio/house.mp3?v=2" aria-label="House version"></audio></figure>
+      <figure><img src="covers/lofi.webp" alt="Cover: a cassette tape" width="480" height="480" loading="lazy"><figcaption>Lo-fi</figcaption><p>Rhodes, nylon guitar and dusty drums, 78 BPM.</p><audio controls preload="none" src="audio/lofi.mp3?v=2" aria-label="Lo-fi version"></audio></figure>
+      <figure><img src="covers/techno.webp" alt="Cover: a tunnel of rotating squares" width="480" height="480" loading="lazy"><figcaption>Techno</figcaption><p>Pounding kick and a rumbling low end, 136 BPM.</p><audio controls preload="none" src="audio/techno.mp3?v=2" aria-label="Techno version"></audio></figure>
+      <figure><img src="covers/trap.webp" alt="Cover: a subwoofer marked 808" width="480" height="480" loading="lazy"><figcaption>Trap</figcaption><p>Gliding 808s and a rap vocal, 140 BPM.</p><audio controls preload="none" src="audio/trap.mp3?v=2" aria-label="Trap version"></audio></figure>
+      <figure><img src="covers/reggaeton.webp" alt="Cover: a palm tree at sunset over equalizer bars" width="480" height="480" loading="lazy"><figcaption>Reggaeton</figcaption><p>Dembow and a voice in Spanish, 95 BPM.</p><audio controls preload="none" src="audio/reggaeton.mp3?v=2" aria-label="Reggaeton version"></audio></figure>
+      <figure><img src="covers/rock.webp" alt="Cover: an electric guitar and a lightning bolt" width="480" height="480" loading="lazy"><figcaption>Rock</figcaption><p>Fast pop punk with a sung chorus, 170 BPM.</p><audio controls preload="none" src="audio/rock.mp3?v=2" aria-label="Rock version"></audio></figure>
     </div>
   </section>
 
