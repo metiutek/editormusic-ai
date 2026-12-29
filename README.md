@@ -215,4 +215,4 @@ If medit is useful to you, a ⭐ helps other musicians and developers find it.
 
 [MIT license](https://github.com/metiutek/editormusic-ai/blob/main/LICENSE).
 
-<p align="center"><sub>Created by <a href="https://metiu.xyz/"><b>Mattia Cibin (Metiu)</b></a> — independent developer from Italy.<br/>Music in the demo: made with medit. Fox photo: <a href="https://www.rawpixel.com/image/6061306/free-public-domain-cc0-photo">rawpixel, CC0</a>.</sub></p>
+<p align="center"><sub>Created by <a href="https://metiu.xyz/"><b>Mattia Cibin (Metiu)</b></a> — independent developer from Italy.<br/>Music in the demo: made with medit.</sub></p>

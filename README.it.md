@@ -215,4 +215,4 @@ Se medit ti e' utile, una ⭐ aiuta altri musicisti e sviluppatori a trovarlo.
 
 [Licenza MIT](https://github.com/metiutek/editormusic-ai/blob/main/LICENSE).
 
-<p align="center"><sub>Made by <a href="https://metiu.xyz"><b>metiu</b></a><br/>Musica della demo: fatta con medit. Foto della volpe: <a href="https://www.rawpixel.com/image/6061306/free-public-domain-cc0-photo">rawpixel, CC0</a>.</sub></p>
+<p align="center"><sub>Made by <a href="https://metiu.xyz"><b>metiu</b></a><br/>Musica della demo: fatta con medit.</sub></p>

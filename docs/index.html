@@ -162,7 +162,7 @@
   .dark { background: var(--ink); color: #fff; } .dark p { color: #d5d7e2; }
   .violet { background: var(--violet); color: #fff; }
   .songs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 28px 32px; margin-top: 36px; }
-  .songs figure { margin: 0; border-top: 4px solid var(--violet); padding-top: 14px; min-width: 0; } .songs figcaption { font-weight: 800; font-size: 20px; } .songs p { font-size: 16px; margin: 2px 0 12px; }
+  .songs figure { margin: 0; min-width: 0; } .songs img { width: 100%; border-radius: 14px; margin-bottom: 14px; } .songs figcaption { font-weight: 800; font-size: 20px; } .songs p { font-size: 16px; margin: 2px 0 12px; }
   audio { width: 100%; display: block; }
   .scroll { overflow-x: auto; margin-top: 36px; } table { width: 100%; min-width: 620px; border-collapse: collapse; } th, td { text-align: left; padding: 14px 16px 14px 0; border-top: 2px solid var(--ink); vertical-align: top; } thead th, thead td { border: 0; }
   .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 32px; margin: 36px 0 0; padding: 0; list-style: none; }
@@ -200,12 +200,12 @@
     <h2>One song, six genres</h2>
     <p style="margin-top:14px">Same chords and same melody each time. The drums, the playing style and the sounds change. Nothing here is a sample: medit synthesized it all.</p>
     <div class="songs">
-      <figure><figcaption>House</figcaption><p>Drums, offbeat bass, supersaw chords, arpeggio and lead. 32 seconds.</p><audio controls preload="none" src="audio/house.mp3" aria-label="House version"></audio></figure>
-      <figure><figcaption>Lo-fi</figcaption><p>The same chords on dusty keys, with a sub bass.</p><audio controls preload="none" src="audio/lofi.mp3" aria-label="Lo-fi version"></audio></figure>
-      <figure><figcaption>Techno</figcaption><p>The same melody over an acid bass line.</p><audio controls preload="none" src="audio/techno.mp3" aria-label="Techno version"></audio></figure>
-      <figure><figcaption>Trap</figcaption><p>808 bass, bells and a harp.</p><audio controls preload="none" src="audio/trap.mp3" aria-label="Trap version"></audio></figure>
-      <figure><figcaption>Reggaeton</figcaption><p>Nylon guitar and marimba on a dembow beat.</p><audio controls preload="none" src="audio/reggaeton.mp3" aria-label="Reggaeton version"></audio></figure>
-      <figure><figcaption>Rock</figcaption><p>Finger bass, muted guitar and brass.</p><audio controls preload="none" src="audio/rock.mp3" aria-label="Rock version"></audio></figure>
+      <figure><img src="covers/house.webp" alt="Cover: a disco ball" width="480" height="480" loading="lazy"><figcaption>House</figcaption><p>Drums, offbeat bass, supersaw chords, arpeggio and lead. 32 seconds.</p><audio controls preload="none" src="audio/house.mp3" aria-label="House version"></audio></figure>
+      <figure><img src="covers/lofi.webp" alt="Cover: a cassette tape" width="480" height="480" loading="lazy"><figcaption>Lo-fi</figcaption><p>The same chords on dusty keys, with a sub bass.</p><audio controls preload="none" src="audio/lofi.mp3" aria-label="Lo-fi version"></audio></figure>
+      <figure><img src="covers/techno.webp" alt="Cover: a tunnel of rotating squares" width="480" height="480" loading="lazy"><figcaption>Techno</figcaption><p>The same melody over an acid bass line.</p><audio controls preload="none" src="audio/techno.mp3" aria-label="Techno version"></audio></figure>
+      <figure><img src="covers/trap.webp" alt="Cover: a subwoofer marked 808" width="480" height="480" loading="lazy"><figcaption>Trap</figcaption><p>808 bass, bells and a harp.</p><audio controls preload="none" src="audio/trap.mp3" aria-label="Trap version"></audio></figure>
+      <figure><img src="covers/reggaeton.webp" alt="Cover: a palm tree at sunset over equalizer bars" width="480" height="480" loading="lazy"><figcaption>Reggaeton</figcaption><p>Nylon guitar and marimba on a dembow beat.</p><audio controls preload="none" src="audio/reggaeton.mp3" aria-label="Reggaeton version"></audio></figure>
+      <figure><img src="covers/rock.webp" alt="Cover: an electric guitar and a lightning bolt" width="480" height="480" loading="lazy"><figcaption>Rock</figcaption><p>Finger bass, muted guitar and brass.</p><audio controls preload="none" src="audio/rock.mp3" aria-label="Rock version"></audio></figure>
     </div>
   </section>
 
@@ -273,7 +273,7 @@ medit ui</pre></div>
 
 <footer class="dark"><div class="w">
   <p>medit is MIT-licensed, made by <a href="https://metiu.xyz/">Metiu</a>. Same idea for images: <a href="https://metiutek.github.io/editorimage-ai/">pedit</a>. For video: <a href="https://github.com/metiutek/editorvideo-ai">vedit</a>.</p>
-  <p>Fox photo: <a href="https://www.rawpixel.com/image/6061306/free-public-domain-cc0-photo">rawpixel, CC0</a>. Title font: Anton, <a href="fonts/Anton-OFL.txt">OFL</a>.</p>
+  <p>Music and cover waveforms: made with medit. Title font: Anton, <a href="fonts/Anton-OFL.txt">OFL</a>.</p>
 </div></footer>
 <script>
   // chi preferisce meno movimento fa partire il video da se'
