@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://metiutek.github.io/editormusic-ai/"><img src="https://raw.githubusercontent.com/metiutek/editormusic-ai/main/docs/medit-promo.gif" alt="medit demo: a house track written from one sentence — drums, bass, chords, arpeggio and melody on real tracks, automatic mastering, a note moved by hand, then the same song in five genres" width="820"/></a><br/>
+  <a href="https://metiutek.github.io/editormusic-ai/"><img src="https://raw.githubusercontent.com/metiutek/editormusic-ai/main/docs/medit-promo.gif?v=2" alt="medit demo: a house track written from one sentence — drums, bass, chords, arpeggio and melody on real tracks, automatic mastering, a note moved by hand, then the same song in five genres" width="820"/></a><br/>
   <a href="https://metiutek.github.io/editormusic-ai/"><b>▶ Watch it with sound</b></a> · <a href="https://metiutek.github.io/editormusic-ai/#hear"><b>Hear one song in six genres</b></a>
 </p>
 

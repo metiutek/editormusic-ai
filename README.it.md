@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://metiutek.github.io/editormusic-ai/"><img src="https://raw.githubusercontent.com/metiutek/editormusic-ai/main/docs/medit-promo.gif" alt="demo di medit: una traccia house scritta da una frase — batteria, basso, accordi, arpeggio e melodia su tracce vere, mastering automatico, una nota spostata a mano, poi la stessa canzone in cinque generi" width="820"/></a><br/>
+  <a href="https://metiutek.github.io/editormusic-ai/"><img src="https://raw.githubusercontent.com/metiutek/editormusic-ai/main/docs/medit-promo.gif?v=2" alt="demo di medit: una traccia house scritta da una frase — batteria, basso, accordi, arpeggio e melodia su tracce vere, mastering automatico, una nota spostata a mano, poi la stessa canzone in cinque generi" width="820"/></a><br/>
   <a href="https://metiutek.github.io/editormusic-ai/"><b>▶ Guardalo con l'audio</b></a> · <a href="https://metiutek.github.io/editormusic-ai/#hear"><b>Una canzone in sei generi</b></a>
 </p>
 
