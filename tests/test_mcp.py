@@ -135,3 +135,10 @@ def test_le_clip_nel_riepilogo_stanno_in_una_riga(song):
     t = song.summary("normal")["tracks"][0]
     c = song.project.tracks[0].clips[0]
     assert t["clips"] == [f'{c.id} "{c.name}" bar 1 +4 bars, {len(c.notes)} notes ' + song.clip_view(c)["range"]]
+
+
+def test_istruzioni_strumenti_veri():
+    """Le parti acustiche vanno sui suoni campionati, quelle elettroniche restano synth."""
+    testo = " ".join(ms.ISTRUZIONI.split())
+    for frase in ('scegli sempre un suono "real ..."', "proponi instrument_install", "restano synth"):
+        assert frase in testo

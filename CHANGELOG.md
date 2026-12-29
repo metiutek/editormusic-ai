@@ -10,6 +10,8 @@
   L'assistente scarica solo col permesso: l'editor mostra nome, peso e licenza e aspetta il si'.
   All'installazione si misurano intonazione d'ottava, ritardo d'attacco e livello, cosi' ogni strumento entra
   a tempo e al volume giusto, e si livellano le registrazioni che saltano fuori dalle vicine (fino a 8 dB nei violini). Lo scaricamento funziona anche dove Windows tiene certificati radice scaduti.
+- L'assistente e gli agenti MCP usano i suoni `real ...` per le parti acustiche ed elettriche e propongono di
+  scaricare lo strumento che manca; 808, kit trap, pad e lead restano synth.
 - **Pedali**: `wah` (col tocco, a tempo, col pedale automatizzabile) e `octaver` (pulito o analogico), con tre
   catene nuove: funk wah, lead amp, octave fuzz.
 - **Plugin VST3 dell'utente** come effetti (`list_vst`, effetto `vst`, pannello con le loro manopole). Serve
