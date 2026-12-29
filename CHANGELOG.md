@@ -9,7 +9,13 @@
   cartelle di WAV (`instrument_import`).
   L'assistente scarica solo col permesso: l'editor mostra nome, peso e licenza e aspetta il si'.
   All'installazione si misurano intonazione d'ottava, ritardo d'attacco e livello, cosi' ogni strumento entra
-  a tempo e al volume giusto. Lo scaricamento funziona anche dove Windows tiene certificati radice scaduti.
+  a tempo e al volume giusto, e si livellano le registrazioni che saltano fuori dalle vicine (fino a 8 dB nei violini). Lo scaricamento funziona anche dove Windows tiene certificati radice scaduti.
+- **Dinamica dentro la nota** (`dyn`): crescendo, diminuendo e note che si gonfiano sugli strumenti veri,
+  passando dalla registrazione piano a quella forte. `perform` la scrive da solo su archi e fiati.
+- **`arrange`**: da un giro con tutti gli strumenti a una canzone intera. L'energia di ogni sezione decide chi
+  suona e quanto; fill, stacchi e crescendo prima di salire, finale tenuto.
+- **`double_track`**: la stessa parte suonata due volte, a sinistra e a destra, mai con la stessa registrazione
+  (anche dal menu della traccia). Le note ribattute degli strumenti con una presa sola non sono piu' identiche.
 - **`perform`**: una parte scritta sulla griglia suonata come un musicista (batteria, hi-hat trap, chitarra,
   basso, tasti, archi, fiati), con `feel` avanti, a tempo o rilassato.
 - **Effetto `amp`**: preamplificatore a valvole, toni e cassa microfonata per chitarra e basso, con quattro

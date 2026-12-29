@@ -23,6 +23,9 @@ assert.equal(fmtTime(75.25), '1:15.3')
 const n = notesFromList([['C4', 0, 1, 100], ['E4', 1, 0.5, 90]])
 assert.deepEqual(n[1], { pitch: 64, start: 1, length: 0.5, velocity: 90 })
 assert.deepEqual(notesToList(n), [[60, 0, 1, 100], [64, 1, 0.5, 90]])
+// la dinamica dentro la nota sopravvive al piano roll
+const gonfia = [[60, 0, 4, 90, '', '', [-10, 0, -8]], [62, 4, 1, 90, '', 'staccato', [-3]]]
+assert.deepEqual(notesToList(notesFromList(gonfia)), gonfia)
 assert.equal(noteAt(n, 1.2, 64), 1)
 assert.equal(noteAt(n, 3, 64), -1)
 

@@ -141,13 +141,15 @@ class Note:
     (``lyric``; "-" = continua la vocale della nota prima, un melisma) e i segni di
     espressione (``expr``: ``v`` vibrato, ``/`` attacco scivolato dal basso, ``'`` respiro
     prima, ``0`` niente vibrato). Accenti e piano stanno nella velocity. Con uno strumento ``sampled``
-    ``expr`` e' l'articolazione della nota ("staccato", "pizzicato"...)."""
+    ``expr`` e' l'articolazione della nota ("staccato", "pizzicato"...) e ``dyn`` la dinamica *dentro* la
+    nota: dB a distanze uguali dall'inizio alla fine ([-12, 0] cresce, [-10, 0, -8] si gonfia e cala)."""
     pitch: int = 60
     start: float = 0.0     # beat dall'inizio della clip
     length: float = 1.0    # beat
     velocity: int = 100    # 1..127
     lyric: str = field(default="", metadata={"vuoto_fuori": True})
     expr: str = field(default="", metadata={"vuoto_fuori": True})
+    dyn: list[float] = field(default_factory=list, metadata={"vuoto_fuori": True})
 
 
 @dataclass

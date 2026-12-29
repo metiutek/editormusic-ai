@@ -263,6 +263,7 @@ function Arrange({ project, ppb, setPpb, selection, setSelection, run, player, s
       { label: t.mute ? 'Unmute' : 'Mute', icon: 'eyeOff', onClick: () => run('set_track', { track: t.id, mute: !t.mute }) },
       { label: t.solo ? 'Unsolo' : 'Solo', icon: 'eye', onClick: () => run('set_track', { track: t.id, solo: !t.solo }) },
       { label: 'Duplicate track', icon: 'copy', onClick: () => run('duplicate_track', { track: t.id }) },
+      t.kind === 'midi' && !['drums', 'vocal'].includes(t.role) && { label: 'Double left / right', icon: 'copy', hint: 'second take', onClick: () => run('double_track', { track: t.id }) },
       '-',
       { label: 'Delete track', icon: 'trash', danger: true, onClick: () => { run('remove_track', { track: t.id }); setSelection(null) } },
     ] })

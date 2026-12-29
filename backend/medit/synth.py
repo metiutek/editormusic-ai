@@ -71,7 +71,7 @@ VOICE_DEFAULTS = {"engine": "auto", "language": "it", "low": 48, "high": 67, "ge
 SAMPLED_DEFAULTS = {
     "instrument": "", "articulation": "", "dynamics": 1.0, "attack": 0.0, "release": 1.0, "legato": False,
     "glide": 0.0, "tune": 0.0, "octave": 0, "damp": 0.0, "tone": 0.0, "width": 1.0, "release_noise": 1.0,
-    "gain_db": 0.0,
+    "gain_db": 0.0, "take": 0,
 }
 
 DEFAULTS = {"synth": SYNTH_DEFAULTS, "fm": FM_DEFAULTS, "pluck": PLUCK_DEFAULTS, "drums": DRUM_DEFAULTS,
@@ -136,6 +136,7 @@ PARAM_DOCS = {
         "damp": "0 ringing ... 1 short and dry (tight modern drums, muted strings)",
         "tone": "-1 dark ... 0 as recorded ... +1 bright", "width": "stereo width: 0 mono, 1 as recorded, 2 wide",
         "release_noise": "dampers and string noise at note end 0-1", "gain_db": "output level",
+        "take": "set by double_track: 1 and 2 never use the same recording for the same note (0 = a single track)",
     },
     "voice": {
         "engine": "who sings: auto (the installed singing engine, else the guide), diffsinger, guide (built in, rough)",

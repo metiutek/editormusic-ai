@@ -304,6 +304,10 @@ def _pronto(id_: str, dove: Path, m: dict, prova: str | None) -> dict:
         m["lead_in"] = testa
         (finale / campioni.MANIFESTO).write_text(json.dumps(m, indent=1), encoding="utf-8")
         campioni.svuota()
+    if livelli := _livelli(id_, m):
+        m["levels"] = livelli
+        (finale / campioni.MANIFESTO).write_text(json.dumps(m, indent=1), encoding="utf-8")
+        campioni.svuota()
     m["gain_db"] = _tara(id_, m, prova)
     (finale / campioni.MANIFESTO).write_text(json.dumps(m, indent=1), encoding="utf-8")
     campioni.svuota()
@@ -363,6 +367,55 @@ def _testa(id_: str, m: dict) -> float:
             if (picco := float(x.max())) > 1e-4:
                 tempi.append(int(np.argmax(x > 0.3 * picco)) / sr)
     return round(max(0.0, min(tempi) - 0.002), 4) if tempi else 0.0
+
+
+def _livelli(id_: str, m: dict) -> dict[str, float]:
+    """Le registrazioni che suonano piu' forte o piu' piano delle vicine, e di quanti dB riportarle in fila: in
+    una libreria libera capita che tre note della tastiera saltino fuori di 8 dB. Lo scarto fino a 1 dB e la
+    pendenza naturale dello strumento restano; le riprese della stessa nota si spostano insieme."""
+    if m["category"] == "drums":
+        return {}
+    out: dict[str, float] = {}
+    for art in m["programs"]:
+        tr = campioni.programma(id_, art)
+        if tr is None:
+            continue
+        pr = tr[0]
+        strati: dict[float, dict[float, dict[str, float]]] = defaultdict(lambda: defaultdict(dict))
+        for r in pr.regioni:
+            if r.trigger != "attack" or r.keytrack != 100 or r.path in strati[r.lovel][r.center]:
+                continue
+            c = campioni._campione(pr.radice / r.path)
+            if c is None:
+                continue
+            x, sr, _ = c
+            a = int(max(0.0, r.valore("offset", pr.cc, pr.curve)))
+            y = x[:, a:a + int(1.5 * sr)]
+            if y.shape[-1] < sr // 20:
+                continue
+            # il tratto piu' forte: vale per una nota tenuta che entra piano come per una pizzicata
+            passo = max(1, sr // 20)
+            e = np.square(y).mean(0)[:y.shape[-1] // passo * passo].reshape(-1, passo).mean(1)
+            k = min(8, len(e))
+            forte = float(np.convolve(e, np.ones(k) / k, "valid").max())
+            if forte > 1e-12:
+                strati[r.lovel][r.center][r.path] = 10 * float(np.log10(forte)) + sum(
+                    r.valore(v, pr.cc, pr.curve) for v in ("volume", "group_volume", "master_volume", "global_volume"))
+        for centri in strati.values():
+            ks = sorted(k for k, v in centri.items() if v)
+            if len(ks) < 5:                          # troppo poche per sapere chi e' fuori posto
+                continue
+            liv = [float(np.mean(list(centri[k].values()))) for k in ks]
+            for i, k in enumerate(ks):
+                w = min(3, i, len(ks) - 1 - i)       # tanti sotto quanti sopra: la pendenza si annulla
+                if w < 2:                            # ai bordi non si sa se e' un difetto o lo strumento
+                    continue
+                scarto = liv[i] - float(np.median(liv[i - w:i] + liv[i + 1:i + w + 1]))
+                if abs(scarto) > 1.0:
+                    db = round(float(np.clip(-np.sign(scarto) * (abs(scarto) - 1.0), -10, 10)), 1)
+                    if db:
+                        out.update({p: db for p in centri[k] if p not in out})
+    return out
 
 
 def _tara(id_: str, m: dict, prova: str | None) -> float:

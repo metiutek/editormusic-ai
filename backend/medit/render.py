@@ -77,7 +77,7 @@ def _swing(beat: float, swing: float) -> float:
 
 def clip_note_events(project: Project, clip: Clip, sr: int, tecniche: bool = False) -> list[tuple]:
     """Note della clip in campioni assoluti, con loop, trasposizione e swing. Con ``tecniche``
-    (strumenti ``sampled``) ogni nota porta anche la sua articolazione."""
+    (strumenti ``sampled``) ogni nota porta anche la sua articolazione e la dinamica interna."""
     if clip.muted or not clip.notes or clip.length <= 0:
         return []
     L = clip.loop_length if clip.loop_length > 0 else clip.length
@@ -99,7 +99,7 @@ def clip_note_events(project: Project, clip: Clip, sr: int, tecniche: bool = Fal
             p = n.pitch + clip.transpose
             if 0 <= p <= 127:
                 e = (s0, max(1, s1 - s0), float(p), int(n.velocity))
-                out.append((*e, n.expr) if tecniche else e)
+                out.append((*e, n.expr, tuple(n.dyn)) if tecniche else e)
     return out
 
 

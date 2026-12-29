@@ -320,6 +320,49 @@ def _linee(note, m: _Mano, bpb, stile, feel, tecniche, fiato: bool):
         if breve and "staccato" in tecniche and not n.get("expr"):
             n["expr"] = "staccato"
         out.append(n)
+    _respira(out, m, bpb)
+    return out
+
+
+def _respira(note: list[dict], m: _Mano, bpb: float) -> None:
+    """La dinamica dentro le note: la frase cresce verso il centro e cala, e una nota lunga si gonfia
+    invece di restare ferma. La curva e' della frase, cosi' due note legate si passano lo stesso livello."""
+    ordinate = sorted(note, key=lambda n: n["start"])
+    frasi: list[list[float]] = []
+    for n in ordinate:
+        a, z = n["start"], n["start"] + n["length"]
+        if frasi and a - frasi[-1][1] < 0.3 and a - frasi[-1][0] < 4 * bpb - 0.2:
+            frasi[-1][1] = max(frasi[-1][1], z)
+        else:
+            frasi.append([a, z])
+    fondo, onda = 3.0 + 6.0 * m.q, 3.5 * m.q
+    for n in ordinate:
+        secondi = n["length"] * 60 / m.bpm
+        if n.get("dyn") or n.get("expr") in ("staccato", "pizzicato") or secondi < 0.45:
+            continue
+        fa, fz = next(f for f in reversed(frasi) if n["start"] >= f[0] - 1e-9)
+        punti = []
+        for i in range(7):
+            t = n["start"] + n["length"] * i / 6
+            u = min(1.0, max(0.0, (t - fa) / max(1e-6, fz - fa)))
+            v = -fondo * (1 - math.sin(math.pi * u ** 0.85))         # il culmine sta un po' prima della meta'
+            # l'onda entra un po' per volta: due note legate lunghe quasi uguali finiscono e iniziano pari
+            v -= onda * min(1.0, max(0.0, secondi - 0.7)) * (1 - math.sin(math.pi * i / 6))
+            punti.append(round(v, 1))
+        n["dyn"] = punti
+
+
+def seconda_presa(note: list[dict], bpm: float, seed: int = 0, quanto: float = 0.6) -> list[dict]:
+    """La stessa parte risuonata dalla stessa persona: un'altra deriva, un altro tocco. Le note di una
+    pennata o di un accordo si spostano insieme, come la mano che le suona."""
+    m = _Mano(seed, bpm, 0.35 + 0.65 * max(0.0, min(1.0, quanto)))
+    out, inizio, scarto = [], None, 0.0
+    for n in sorted(note, key=lambda n: (n["start"], n["pitch"])):
+        if inizio is None or n["start"] - inizio > m.beat(70):
+            inizio, scarto = n["start"], m.tempo(11)
+        out.append(dict(n, start=round(max(0.0, n["start"] + scarto + m.beat(m.r.gauss(0, 1.2))), 4),
+                        length=round(max(0.05, n["length"] + m.beat(m.r.uniform(-18, 10))), 4),
+                        velocity=_vel(n["velocity"] + m.tocco(7))))
     return out
 
 

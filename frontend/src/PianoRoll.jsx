@@ -263,7 +263,8 @@ function PianoRoll({ project, clip, track, run, player, grid, setGrid, spb, onCl
               style={{ left: KEYS + n.start * ppb, top: Y(n.pitch) + 1, width: Math.max(3, n.length * ppb - 1), height: RH - 2,
                 opacity: 0.45 + 0.55 * n.velocity / 127, '--c': track?.color }}
               title={`${pitchName(n.pitch)} · start ${n.start} · length ${n.length} · velocity ${n.velocity}`
-                + (voce ? ` · “${n.lyric || 'a'}”${n.expr ? ` ${n.expr}` : ''} (double-click to edit)` : '')}>
+                + (voce ? ` · “${n.lyric || 'a'}”${n.expr ? ` ${n.expr}` : ''} (double-click to edit)` : '')
+                + (n.dyn?.length ? ` · swell ${n.dyn.join(' → ')} dB` : '')}>
               {voce && n.lyric && <span className="lyr">{n.lyric}</span>}
             </div>))}
           {sillaba && notes[sillaba.k] && (

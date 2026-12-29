@@ -7,6 +7,9 @@ Quello che distingue uno strumento campionato da un file intonato (Kontakt, BFD,
 - **rilascio**: alzare il dito fa un suono suo (smorzatori, corde);
 - **articolazioni**: arco, pizzicato, staccato, palm mute... una per traccia o nota per nota
   (``Note.expr`` = nome dell'articolazione);
+- **dinamica dentro la nota** (``Note.dyn``): crescendo e diminuendo che passano dalla registrazione piano a
+  quella forte, non solo dal volume;
+- **seconda ripresa** (``take``): la stessa parte suonata due volte non usa mai due volte lo stesso suono;
 - **legato e glide**: una nota che si sovrappone alla prima ci arriva scivolando, senza ribattere;
 - **gruppi che si strozzano**: l'hi-hat chiuso ferma quello aperto.
 
@@ -522,6 +525,7 @@ def _voce(pr: Programma, r: Regione, p: dict, pitch: float, vel: float, n_on: in
         g *= _dissolvi({"vel": vel, "key": pitch}.get(tipo, cc.get(tipo, 0.0)), lo, hi, entra)
     if g <= 0:
         return None
+    g *= 10 ** (p.get("_livelli", {}).get(r.path, 0.0) / 20.0)      # registrazioni irregolari, livellate all'installazione
     pan = max(-1.0, min(1.0, val("pan") / 100.0))
     if y.shape[0] == 1:
         y = np.repeat(y, 2, axis=0)
@@ -539,6 +543,61 @@ def _voce(pr: Programma, r: Regione, p: dict, pitch: float, vel: float, n_on: in
 # --------------------------------------------------------------------------
 
 
+def _dinamica(y: np.ndarray, piano: np.ndarray | None, dyn: tuple, n_on: int, sr: int) -> np.ndarray:
+    """La curva ``dyn`` (dB) lungo la nota. Piano non e' forte abbassato: scendendo entra la registrazione
+    suonata piano (``piano``) o, se lo strumento non l'ha, lo stesso suono con meno acuti."""
+    n = y.shape[-1]
+    if not n:
+        return y
+    db = np.interp(np.arange(n), np.linspace(0, max(1, n_on), len(dyn)), dyn) if len(dyn) > 1 else np.full(n, float(dyn[0]))
+    w = np.clip(-db / 14.0, 0.0, 1.0)
+    if w.max() > 0:
+        forte = float(np.sqrt(np.mean(np.square(y[:, :n_on])))) if n_on else 0.0
+        sotto = float(np.sqrt(np.mean(np.square(piano[:, :n_on])))) if piano is not None and piano.shape[-1] else 0.0
+        if forte > 1e-7 and sotto > 1e-7:            # due registrazioni diverse: somma a potenza costante
+            z = np.zeros_like(y)
+            m = min(n, piano.shape[-1])
+            z[:, :m] = piano[:, :m] * (forte / sotto)
+            y = y * np.cos(w * np.pi / 2) + z * np.sin(w * np.pi / 2)
+        else:
+            b, a = synth.biquad("highshelf", 1800.0, 0.6, sr, -9.0)
+            y = y * (1 - w) + lfilter(b, a, y, axis=-1) * w
+    return (y * 10 ** (db / 20.0)).astype(np.float32)
+
+
+def _pareggia(y: np.ndarray, sue: list, n_on: int) -> float:
+    """Quanto alzare ``y`` perche' suoni forte come la registrazione che sostituisce."""
+    livelli = [float(np.sqrt(np.mean(np.square(q[:, :n_on])))) for q in sue if q is not None and q.shape[-1]]
+    ora = float(np.sqrt(np.mean(np.square(y[:, :n_on]))))
+    return float(np.clip(max(livelli) / ora, 0.25, 4.0)) if livelli and max(livelli) > 1e-7 and ora > 1e-7 else 1.0
+
+
+def _strato(pr: Programma, r: Regione, tasto: int, vel: float) -> Regione | None:
+    """La registrazione dello stesso tasto suonata piu' piano di ``r``."""
+    return next((q for q in sorted(pr.per_tasto.get(tasto, ()), key=lambda q: -q.hivel)
+                 if q.trigger == r.trigger and q.path != r.path and q.hivel < r.lovel and q.sw_last == r.sw_last
+                 and (q.seq_pos, q.lorand) == (r.seq_pos, r.lorand) and q.cc_range == r.cc_range), None)
+
+
+def _una_sola(rr: list[Regione]) -> bool:
+    return all(r.seq_len <= 1 and r.hirand - r.lorand >= 1 and r.keytrack == 100 for r in rr)
+
+
+def _vicino(pr: Programma, tasto: int, vel: float, sw, lontano: float) -> int:
+    """Il tasto accanto da cui prendere un'altra registrazione della stessa nota (poi riportata
+    all'altezza giusta): cosi' anche chi ha una presa sola non si ripete identico."""
+    def suonano(k: int) -> list[Regione]:
+        return [r for r in pr.per_tasto.get(k, ()) if r.trigger == "attack" and r.lovel <= vel < r.hivel + 1
+                and (r.sw_last is None or r.sw_last == sw)]
+    qui = {r.path for r in suonano(tasto)}
+    for d in (1, -1, 2, -2, 3, -3, 4, -4):
+        altri = suonano(tasto + d)
+        if altri and _una_sola(altri) and not qui & {r.path for r in altri} and \
+                all(abs(r.center - tasto) <= lontano for r in altri):
+            return tasto + d
+    return tasto
+
+
 def _voci(eventi: list, p: dict, seed: int) -> list[tuple]:
     """Quali registrazioni suonano, quando e fino a quando: dipende solo dalle note, mai dal tratto."""
     voci: list[list] = []
@@ -548,6 +607,8 @@ def _voci(eventi: list, p: dict, seed: int) -> list[tuple]:
     prec: tuple[int, float] | None = None
     ev = sorted(eventi, key=lambda e: (e[0], e[2]))
     accordo = defaultdict(int)
+    presa = int(p["take"])
+    fila: dict[tuple, tuple[int, int]] = {}             # ultima volta di un tasto e quante di seguito
     for e in ev:
         accordo[e[0]] += 1
     for e in ev:
@@ -558,10 +619,15 @@ def _voci(eventi: list, p: dict, seed: int) -> list[tuple]:
         pr, m = tr
         tasto = int(m.get("map", {}).get(str(int(pitch)), pitch)) + 12 * int(p["octave"])
         vel = min(127.0, max(1.0, 100 + (vel - 100) * p["dynamics"]))
-        k = conta[pr.file, tasto]
+        k = conta[pr.file, tasto] + (presa == 2)
         conta[pr.file, tasto] += 1
+        ultima, quante = fila.get((pr.file, tasto), (-10 ** 12, 0))
+        quante = quante + 1 if s0 - ultima < 1.5 * p["_sr"] else 0
+        fila[pr.file, tasto] = (s0, quante)
         # passo aureo: due colpi di fila non pescano mai la stessa registrazione
         caso = (synth._seme(seed, tasto) % 9973 / 9973 + k * 0.6180339887) % 1.0
+        if presa:                                    # le due riprese sono sempre a mezzo giro una dall'altra
+            caso = (synth._seme(0, tasto) % 9973 / 9973 + (k - (presa == 2)) * 0.6180339887 + 0.5 * (presa == 2)) % 1.0
         cc = {**pr.cc, 131: vel, 133: float(tasto), 135: caso * 127, 136: caso * 127, 137: 127.0 * (k % 2)}
         sw = pr.tecniche.get((e[4] if len(e) > 4 else p["articulation"] or "").lower(), pr.sw)
         mono = p["legato"] or p["glide"] > 0
@@ -572,7 +638,12 @@ def _voci(eventi: list, p: dict, seed: int) -> list[tuple]:
                 if v[8] is None and v[0] < s0 < v[0] + v[1] and not v[2].trigger.startswith("release"):
                     v[8], v[9] = s0 - v[0] + int(p["_sr"] * 0.01), 0.06
         nuove = []
-        for r in pr.per_tasto.get(tasto, ()):
+        da_tasto = tasto
+        if (quante + (presa == 2)) % 2 and m.get("category") != "drums" and not m.get("map") and \
+                _una_sola([r for r in pr.per_tasto.get(tasto, ()) if r.trigger == "attack"]):
+            da_tasto = _vicino(pr, tasto, vel, sw, 6.0 if presa else 3.0)
+        dyn = e[5] if len(e) > 5 else ()
+        for r in pr.per_tasto.get(da_tasto, ()):
             if not (r.lovel <= vel < r.hivel + 1) or (k % r.seq_len) + 1 != min(r.seq_pos, r.seq_len):
                 continue
             if not (r.lorand <= caso < r.hirand or (r.hirand >= 1 and caso >= r.lorand)):
@@ -591,7 +662,10 @@ def _voci(eventi: list, p: dict, seed: int) -> list[tuple]:
                 g = p["release_noise"] * 10 ** (-r.rt_decay * dur / p["_sr"] / 20.0)
             quando += int(max(0.0, r.valore("delay", cc, pr.curve) + r.valore("ampeg_delay", cc, pr.curve)) * p["_sr"])
             #         0       1    2  3   4      5    6   7                    8     9      10
-            nuove.append([quando, dur, r, pr, tasto, vel, cc, (da, lega and p["legato"]), None, 0.0, g])
+            if dyn and r.trigger.startswith("release"):
+                g *= 10 ** (dyn[-1] / 20.0)
+            nuove.append([quando, dur, r, pr, tasto, vel, cc, (da, lega and p["legato"]), None, 0.0, g,
+                          () if r.trigger.startswith("release") else dyn, da_tasto])
         for v in nuove:                              # prima si strozza, poi si suona (due regioni dello stesso colpo no)
             r = v[2]
             if r.group is not None:
@@ -623,16 +697,28 @@ def suona(params: dict, eventi: list, length: int, sr: int, seed: int = 0, start
     out = np.zeros((2, length), dtype=np.float64)
     p["_sr"], p["_testa"] = sr, _f(m.get("lead_in"))
     pk = json.dumps([p, firma(p["instrument"])], sort_keys=True, default=str)
+    p["_livelli"] = m.get("levels") or {}            # dopo la chiave: cambiano solo col manifesto, che e' nella firma
     for v in _voci(eventi, p, seed):
-        s0, dur, r, pr, tasto, vel, cc, (da, lega), taglia, sfuma, g = v
+        s0, dur, r, pr, tasto, vel, cc, (da, lega), taglia, sfuma, g, dyn, da_tasto = v
         s = s0 - start
         if s >= length or s + int(125 * sr) < 0 or (r.trigger.startswith("release") and s + CAMPIONI_MAX_S * sr < 0):
             continue
         # una registrazione senza giro finisce comunque: note lontane non si calcolano
         if s + dur + int((CAMPIONI_MAX_S) * sr) < 0:
             continue
-        chiave = ("campione", pk, pr.file, r.i, tasto, round(vel, 2), dur, sr, round(cc[135], 3), da, lega, taglia, sfuma)
-        y = synth._nota(chiave, lambda: _o_vuoto(_voce(pr, r, p, tasto, vel, dur, sr, cc, da, lega, taglia, sfuma)))
+        chiave = ("campione", pk, pr.file, r.i, tasto, round(vel, 2), dur, sr, round(cc[135], 3), da, lega, taglia, sfuma, dyn)
+
+        def fai() -> np.ndarray:
+            y = _o_vuoto(_voce(pr, r, p, tasto, vel, dur, sr, cc, da, lega, taglia, sfuma))
+            if da_tasto != tasto and y.shape[-1]:    # la registrazione presa in prestito al livello della sua
+                sue = [_voce(pr, q, p, tasto, vel, dur, sr, cc, da, lega, taglia, sfuma) for q in pr.per_tasto.get(tasto, ())
+                       if q.trigger == r.trigger and q.lovel <= vel < q.hivel + 1 and q.sw_last in (None, r.sw_last)]
+                y = y * _pareggia(y, sue, dur)
+            if not dyn:
+                return y
+            q = _strato(pr, r, da_tasto, vel) if min(dyn) < 0 else None
+            return _dinamica(y, None if q is None else _voce(pr, q, p, tasto, vel, dur, sr, cc, da, lega, taglia, sfuma), dyn, dur, sr)
+        y = synth._nota(chiave, fai)
         if y.shape[-1]:
             synth._somma(out, y if g == 1.0 else y * g, s)
     out *= 10 ** ((p["gain_db"] + _f(m.get("gain_db"))) / 20.0)

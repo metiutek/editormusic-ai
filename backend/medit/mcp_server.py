@@ -74,7 +74,8 @@ guardata e' una parte non fatta.
    accenti delle parole sui tempi forti.
 5. Contrasto fra sezioni: strofa piu' vuota, ritornello pieno (piu' tracce,
    intensity="busy", accordi in ottava sopra); fill di batteria prima dei cambi
-   (fill_every), crash a inizio sezione; intro e outro piu' leggere.
+   (fill_every), crash a inizio sezione; intro e outro piu' leggere. arrange lo fa
+   da un giro solo: scrivi il ritornello con tutti gli strumenti, poi arrange.
 6. Ripeti senza riscrivere: copy_bars (una sezione intera), duplicate_clip,
    loop_bars su una clip.
 
@@ -98,8 +99,12 @@ bassi, batterie, archi, fiati), suonate dal PC. Lavora come un produttore:
    basso: perform style="slides" con glide=0.08.
 6. Chitarra elettrica e basso sono registrati asciutti: vogliono una catena amp
    ("guitar clean amp", "guitar crunch amp", "guitar metal amp", "bass amp").
-   Metal: due tracce uguali con seed diverso, pan -0.9 e +0.9.
-7. Resta nell'estensione dello strumento (review_song segnala le note mute).
+   Ritmiche larghe: double_track per ultimo (due riprese vere, sinistra e destra).
+7. Una nota lunga ferma suona finta. perform su archi e fiati la fa crescere e
+   calare; a mano: dyn sulla nota, "<" cresce, ">" cala, "<>" si gonfia, oppure dB
+   a distanze uguali ([-14, 0, -6]). Cambia anche il timbro, non solo il volume.
+8. Ordine: giro completo -> arrange -> perform per traccia -> amp -> double_track.
+9. Resta nell'estensione dello strumento (review_song segnala le note mute).
 
 == VOCE CHE CANTA (sing) ==
 sing mette una voce sulla base, a tempo: scrivi solo cosa cantare, il resto lo
@@ -582,7 +587,7 @@ def add_clip(track: str, bar: float = 1, bars: float | None = None, name: str | 
              project: str | None = None) -> dict:
     """A MIDI clip on a track at bar, bars long (default: as long as its notes). notes: [{"pitch": "C4",
     "start": 0, "length": 1, "velocity": 100}] or ["C4", 0, 1, 100] (start/length in beats from the clip
-    start). melody: text notation (see add_melody). loop_bars repeats the first N bars to fill the clip."""
+    start); "dyn" on a note of a real instrument swells inside it ("<", ">", "<>" or dB [-12, 0, -6]). melody: text notation (see add_melody). loop_bars repeats the first N bars to fill the clip."""
     return _store(project).add_clip(track, bar, bars, name, notes, melody, loop_bars)
 
 
@@ -653,7 +658,7 @@ def delete_bars(at_bar: float, bars: float, project: str | None = None) -> dict:
 
 @_strumento()
 def get_notes(clip: str, project: str | None = None) -> dict:
-    """All notes of a MIDI clip as [pitch, start_beat, length_beats, velocity], sorted by time. The
+    """All notes of a MIDI clip as [pitch, start_beat, length_beats, velocity(, lyric, expr, dyn)], sorted by time. The
     position in this list is the index used by remove_notes / edit_notes."""
     return _store(project).get_notes(clip)
 
@@ -730,6 +735,15 @@ def perform(target: str, player: str | None = None, style: str = "", feel: str =
     bass (fingered, slides), keys (natural, pedal, rolled), strings, winds (legato, breaths).
     feel: tight, laid back, pushed. amount 0 = flawless session player ... 1 = loose live take."""
     return _store(project).perform(target, player, style, feel, amount, seed)
+
+
+@_strumento()
+def double_track(track: str, width: float = 0.9, amount: float = 0.6, seed: int = 1, project: str | None = None) -> dict:
+    """Real double tracking, as in a studio: the part is played a second time (its own timing, touch and, with
+    a real instrument, always a different recording of each note) and the two takes go left and right.
+    For guitars above all; also keys and synth hooks. Call it last, after perform and the amp chain: the new track
+    copies notes, effects and sends."""
+    return _store(project).double_track(track, width, amount, seed)
 
 
 @_strumento()
@@ -857,6 +871,20 @@ def structure(sections: list[dict], start_bar: float = 1, replace: bool = True, 
     """Lay out the whole song form at once: [{"name": "intro", "bars": 4}, {"name": "verse", "bars": 8,
     "lyrics": "..."}, {"name": "chorus", "bars": 8}, ...], back to back from start_bar."""
     return _store(project).structure(sections, start_bar, replace)
+
+
+@_strumento()
+def arrange(sections: list[dict], source_bar: float = 1, source_bars: float = 4, seed: int = 0, ending: bool = True,
+            project: str | None = None) -> dict:
+    """Turn ONE loop with every instrument in it into a whole song from bar 1. Write the full loop first (the
+    chorus, everything playing), then: arrange([{"name": "intro", "bars": 4}, {"name": "verse", "bars": 8},
+    {"name": "chorus", "bars": 8}, ...], source_bar=1, source_bars=4). Each section's energy 0-1 (from its name,
+    or "energy": 0.6) decides who plays and how hard: rim shots and a simpler bass in the verse, ride and
+    crash in the chorus, a fill, a stop or a crescendo before a lift, a fuller second verse, the last chorus an
+    octave wider, a held final chord (ending). "tracks": [...] picks the players by hand. It REPLACES the clips
+    of the MIDI tracks that play in the source bars; audio and voice tracks stay as they are. Set track roles
+    (drums, bass, chords, pad, arp, lead) first and perform AFTER."""
+    return _store(project).arrange(sections, source_bar, source_bars, seed, ending)
 
 
 @_strumento()

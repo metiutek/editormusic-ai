@@ -30,7 +30,7 @@ from typing import Any
 
 import numpy as np
 
-from . import (ace, ai, allinea, analyze, audio_io, campioni, canto, cloud, comfy, diffsinger, esecutori,
+from . import (ace, ai, allinea, analyze, arrangia, audio_io, campioni, canto, cloud, comfy, diffsinger, esecutori,
                libreria, midi_io, presets, render, separa, synth, theory, trascrivi, uvr, voce)
 from . import effects as fx
 from .model import (
@@ -65,6 +65,8 @@ SECTION_COLORS = {"intro": "#6b7cff", "verse": "#4fb8a8", "pre": "#d9c24f", "pre
 _AUTO_TRACCE = {"chords": ("Chords", "piano", "chords"), "bass": ("Bass", "saw bass", "bass"),
                 "arp": ("Arp", "pluck", "arp"), "drums": ("Drums", "acoustic kit", "drums"),
                 "melody": ("Lead", "soft lead", "lead")}
+# dinamica dentro la nota, in dB a distanze uguali
+_DINAMICHE = {"<": [-12.0, 0.0], ">": [0.0, -12.0], "<>": [-10.0, 0.0, -10.0], "><": [0.0, -10.0, 0.0]}
 _KIT_PER_GENERE = {"trap": "trap kit", "hiphop": "808 kit", "lofi": "lofi kit", "house": "electro kit",
                    "techno": "electro kit", "reggaeton": "808 kit", "afrobeats": "808 kit", "disco": "electro kit"}
 
@@ -501,13 +503,13 @@ class Store:
     def _note_list(c: Clip) -> list:
         # le note cantate portano in fondo anche la sillaba (e i segni di espressione)
         return [[theory.pitch_name(n.pitch), _r(n.start), _r(n.length), n.velocity,
-                 *([n.lyric or "a", n.expr] if n.expr else [n.lyric] if n.lyric else [])]
+                 *([n.lyric, n.expr, n.dyn] if n.dyn else [n.lyric or "a", n.expr] if n.expr else [n.lyric] if n.lyric else [])]
                 for n in sorted(c.notes, key=lambda n: (n.start, n.pitch))]
 
     def get_notes(self, clip: str) -> dict:
         t, c = self._clip(clip, edit=False)
         return {"clip": c.id, "track": t.name, "bar": self._bar(c.start), "bars": _r(c.length / self.bpb, 3),
-                "format": "[pitch, start_beat, length_beats, velocity(, lyric, expr)] - start from the clip start",
+                "format": "[pitch, start_beat, length_beats, velocity(, lyric, expr, dyn)] - start from the clip start",
                 "notes": self._note_list(c)}
 
     # ---- ricerca -------------------------------------------------------
@@ -684,6 +686,40 @@ class Store:
             self.project.tracks.insert(self.project.tracks.index(t) + 1, n)
         return {"id": n.id, "name": n.name}
 
+    def double_track(self, track: str, width: float = 0.9, amount: float = 0.6, seed: int = 1) -> dict:
+        """La stessa parte suonata due volte, una a sinistra e una a destra: un'altra mano (tempo, tocco,
+        durate) e, con uno strumento registrato, mai la stessa registrazione."""
+        with self._edit():
+            t = self._track(track)
+            if t.kind != "midi" or t.instrument is None or t.instrument.type == "voice":
+                raise EditError(f"{t.name!r} has no notes to play twice: double_track is for instrument tracks. "
+                                "For recorded audio or a voice use the 'doubler' effect")
+            if self._batteria(t):
+                raise EditError("drums are not doubled: two drummers sound like a mistake")
+            if not any(c.notes for c in t.clips):
+                raise EditError(f"{t.name!r} has no notes to play twice")
+            if t.instrument.type == "sampled" and t.instrument.params.get("take"):
+                raise EditError(f"{t.name!r} is already doubled")
+            r = self.duplicate_track(t.id, f"{t.name} double")
+            d = self.project.track(r["id"])
+            for i, c in enumerate(x for x in d.clips if x.kind == "midi"):
+                fine = c.length
+                note = self._note_espanse(c, c.length) if c.loop_length else c.notes
+                c.loop_length = 0.0
+                # come perform: lo swing si scrive nelle note, che spostate non stanno piu' sulla griglia
+                note = [dict(to_dict(n), start=render._swing(n.start, self.project.swing)) for n in note]
+                c.notes = [Note(**n) for n in esecutori.seconda_presa(note, self.project.bpm, seed + i, amount)
+                           if n["start"] < fine - 1e-6]
+            if t.instrument.type == "sampled":
+                t.instrument.params = {**t.instrument.params, "take": 1}
+                d.instrument.params = {**d.instrument.params, "take": 2,
+                                       "tune": round(d.instrument.params.get("tune", 0.0) + 0.03, 3)}
+            w = float(np.clip(width, 0.1, 1.0))
+            t.pan, d.pan = -w, w
+            t.volume_db = _r(t.volume_db - 3.0, 2)       # due chitarre non suonano il doppio piu' forte
+            d.volume_db = t.volume_db
+        return {"left": t.name, "right": d.name, "track": d.id, "pan": [-w, w], **self._manca(t)}
+
     def move_track(self, track: str, index: int) -> dict:
         with self._edit():
             t = self._track(track)
@@ -756,12 +792,14 @@ class Store:
                 pitch, start, length = n[0], n[1], n[2]
                 vel = n[3] if len(n) > 3 else 100
                 extra = {k: str(v) for k, v in zip(("lyric", "expr"), n[4:6]) if v}
+                dyn = n[6] if len(n) > 6 else None
             elif isinstance(n, dict):
                 pitch = n.get("pitch", n.get("note"))
                 start = n.get("start", n.get("time", 0))
                 length = n.get("length", n.get("duration", n.get("len", 1)))
                 vel = n.get("velocity", n.get("vel", 100))
                 extra = {k: str(n[k]) for k in ("lyric", "expr") if n.get(k)}
+                dyn = n.get("dyn")
             else:
                 raise TypeError
             p = theory.parse_pitch(pitch)
@@ -772,7 +810,24 @@ class Store:
             raise EditError(f"note {n!r}: length must be > 0 beats")
         if float(start) < 0:
             raise EditError(f"note {n!r}: start must be >= 0 (beats from the clip start)")
+        if dyn:
+            extra["dyn"] = self._norm_dyn(dyn)
         return Note(pitch=p, start=_r(start), length=_r(length), velocity=int(np.clip(int(vel), 1, 127)), **extra)
+
+    @staticmethod
+    def _norm_dyn(dyn: Any) -> list[float]:
+        """La dinamica dentro una nota: "<", ">", "<>", "><" oppure dB a distanze uguali."""
+        if isinstance(dyn, str):
+            if dyn.strip() not in _DINAMICHE:
+                raise EditError(f"dyn {dyn!r}: use {', '.join(_DINAMICHE)} or a list of dB values such as [-12, 0, -6]")
+            return list(_DINAMICHE[dyn.strip()])
+        try:
+            v = [round(float(x), 1) for x in dyn]
+        except (TypeError, ValueError):
+            v = []
+        if not 1 <= len(v) <= 16 or not all(-40 <= x <= 6 for x in v):
+            raise EditError(f"dyn {dyn!r}: 1 to 16 dB values between -40 and +6, evenly spaced along the note")
+        return v
 
     def add_clip(self, track: str, bar: float = 1, bars: float | None = None, name: str | None = None,
                  notes: list | None = None, melody: str | None = None, loop_bars: float = 0) -> dict:
@@ -1542,6 +1597,106 @@ class Store:
                 fatte.append({"name": r["name"], "bar": r["bar"], "bars": d["bars"]})
                 bar += float(d["bars"])
         return {"sections": fatte, "total_bars": bar - start_bar}
+
+    def arrange(self, sections: list[dict], source_bar: float = 1, source_bars: float = 4, seed: int = 0,
+                ending: bool = True) -> dict:
+        """Da un giro con tutti gli strumenti a una canzone intera, dalla battuta 1: chi suona e quanto
+        forte lo decide l'energia di ogni sezione. Riscrive le tracce MIDI che suonano nel giro."""
+        with self._edit():
+            if not sections:
+                raise EditError("sections is empty: [{'name': 'intro', 'bars': 4}, {'name': 'verse', 'bars': 8}, ...]")
+            a, L, bpb = self._beat(source_bar), self._bars(source_bars), self.bpb
+            piano, viste = [], {}
+            for d in sections:
+                if "name" not in d or "bars" not in d:
+                    raise EditError("each section needs name and bars")
+                nome = str(d["name"])
+                k = viste.get(nome.lower(), 0)
+                viste[nome.lower()] = k + 1
+                try:
+                    e = arrangia.energia(nome, k) if d.get("energy") is None else float(d["energy"])
+                except (TypeError, ValueError):
+                    e = -1.0
+                if not 0 <= e <= 1:
+                    raise EditError(f"section {nome!r}: energy must be between 0 and 1")
+                solo = {self._track(x).id for x in d["tracks"]} if d.get("tracks") else None
+                piano.append({"nome": nome, "volta": k, "durata": self._bars(d["bars"]), "e": e, "solo": solo, "d": d})
+            fonti = []
+            for t in self.project.tracks:
+                if t.kind != "midi" or t.instrument is None or t.instrument.type == "voice":
+                    continue
+                note = []
+                for c in t.clips:
+                    if c.muted or c.kind != "midi" or c.end <= a or c.start >= a + L:
+                        continue
+                    for n in self._note_espanse(c, c.length) if c.loop_length else c.notes:
+                        s = c.start + n.start - a
+                        if -0.05 <= s < L - 0.05 and n.start < c.length:
+                            note.append(dict(to_dict(n), start=max(0.0, s), pitch=int(np.clip(n.pitch + c.transpose, 0, 127))))
+                if note:
+                    fonti.append((t, sorted(note, key=lambda n: (n["start"], n["pitch"]))))
+            if not fonti:
+                raise EditError(f"no MIDI notes in bars {source_bar:g}-{source_bar + source_bars:g}: write the full loop there first")
+            ruoli = [self._ruolo(t) for t, _ in fonti]
+            testi: dict[str, list[str]] = {}
+            for s in self.project.sections:
+                testi.setdefault(s.name.lower(), []).append(s.lyrics)
+            tolte = sum(len(t.clips) for t, _ in fonti)
+            for t, _ in fonti:
+                t.clips = []
+            culmine = max((i for i, s in enumerate(piano) if s["e"] >= 0.85), default=-1)
+            culmine = culmine if sum(s["e"] >= 0.85 for s in piano) > 1 else -1     # serve un prima per avere un dopo
+            forma, inizio, ultimi = [], 0.0, []
+            for i, s in enumerate(piano):
+                dopo = piano[i + 1]["e"] if i + 1 < len(piano) else None
+                suona = [t.id in s["solo"] for t, _ in fonti] if s["solo"] is not None else arrangia.chi_suona(ruoli, s["e"])
+                nomi, ultimi = [], []
+                for j, (t, note) in enumerate(fonti):
+                    if not suona[j]:
+                        continue
+                    ns = arrangia.parte(note, ruoli[j], L, s["durata"], bpb, s["e"], dopo, seed * 997 + i * 31 + j,
+                                        self._pezzi(t) if ruoli[j] == "drums" else None, i == culmine)
+                    ns = [n for n in ns if n["length"] > 0.01]
+                    if not ns:
+                        continue
+                    self._clip_da_note(t, ns, inizio / bpb + 1, s["nome"], s["durata"])
+                    nomi.append(t.name)
+                    ultimi.append(j)
+                vecchi = testi.get(s["nome"].lower(), [])
+                forma.append({"name": s["nome"], "bars": s["d"]["bars"], "energy": _r(s["e"], 2), "playing": nomi,
+                              "lyrics": s["d"].get("lyrics") or (vecchi[s["volta"]] if s["volta"] < len(vecchi) else "")})
+                inizio += s["durata"]
+            if ending:
+                for j in ultimi:
+                    t, note = fonti[j]
+                    ns = arrangia.chiusura(note, ruoli[j], bpb, piano[-1]["e"], self._pezzi(t) if ruoli[j] == "drums" else None)
+                    if ns:
+                        self._clip_da_note(t, ns, inizio / bpb + 1, "ending", bpb)
+                inizio += bpb
+            self.structure([{k: f[k] for k in ("name", "bars", "lyrics")} for f in forma]
+                           + ([{"name": "ending", "bars": 1}] if ending else []))
+            toccate = {t.id for t, _ in fonti}
+            ferme = [t.name for t in self.project.tracks if t.clips and t.id not in toccate]
+        return {"sections": [{k: v for k, v in f.items() if k != "lyrics"} for f in forma], "total_bars": _r(inizio / bpb, 3),
+                "replaced_clips": tolte, **({"untouched_tracks": ferme} if ferme else {})}
+
+    def _ruolo(self, t: Track) -> str:
+        """Il ruolo della traccia nell'arrangiamento: quello dichiarato, o la famiglia del suono."""
+        if self._batteria(t):
+            return "drums"
+        return t.role or {"bass": "bass", "pad": "pad", "strings": "pad", "lead": "lead", "keys": "chords", "guitar": "chords",
+                          "pluck": "arp"}.get(self._categoria(t), "")
+
+    @staticmethod
+    def _pezzi(t: Track) -> set[int]:
+        """I tamburi che il kit della traccia ha davvero."""
+        i = t.instrument
+        if i is not None and i.type == "sampled":
+            p = campioni.programma(str(i.params.get("instrument", "")), str(i.params.get("articulation", "")))
+            if p:
+                mappa = {int(k) for k in p[1].get("map", {})}
+                return mappa | {k for k, v in p[0].per_tasto.items() if any(r.trigger == "attack" for r in v)}
+        return set(theory.DRUMS.values())
 
     # ---- canto ----------------------------------------------------------
     def _mappa_accordi(self, da: float, a: float, passo: float | None = None) -> list[tuple[float, float, str, list[int]]]:
