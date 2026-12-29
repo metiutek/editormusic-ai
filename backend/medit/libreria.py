@@ -16,13 +16,16 @@ import json
 import os
 import re
 import shutil
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
+import certifi
 import numpy as np
 
 from . import campioni, sfz
@@ -58,7 +61,8 @@ CATALOGO: dict[str, dict] = {
     "electric-guitar": {
         "sound": "real electric guitar", "desc": "clean electric, straight in: add an amp chain", "category": "guitar",
         "fallback": "muted guitar", "mb": 118, "range_test": "E3 B3 E4 G4", "repo": _SI + "karoryfer.emilyguitar",
-        "sha": "b4920dc662fd9cad6dcaccdeecffdd91c8725d8c", "programs": {"sustain": "emily_clean.sfz"}, "credit": _KARO, "license": "CC0-1.0"},
+        "sha": "b4920dc662fd9cad6dcaccdeecffdd91c8725d8c", "programs": {"sustain": "emily_clean.sfz"},
+        "keys": (33, 89), "credit": _KARO, "license": "CC0-1.0"},
     "muted-guitar": {
         "sound": "real muted guitar", "desc": "short, choked electric notes: funk, pop, trap and Afrobeats riffs",
         "category": "guitar", "fallback": "muted guitar", "mb": 15, "range_test": "E3 B3 E4 G4",
@@ -67,7 +71,8 @@ CATALOGO: dict[str, dict] = {
     "bass-guitar": {
         "sound": "real bass", "desc": "electric bass played with fingers, 4 dynamics x 4 takes", "category": "bass",
         "fallback": "finger bass", "mb": 175, "range_test": "E2 A2 D2 G2", "repo": _SI + "karoryfer.growlybass",
-        "sha": "4f483268fc66b5a6d5781d421c0d11b8d08d3fc6", "programs": {"sustain": "growlybass_clean.sfz"}, "credit": _KARO, "license": "CC0-1.0"},
+        "sha": "4f483268fc66b5a6d5781d421c0d11b8d08d3fc6", "programs": {"sustain": "growlybass_clean.sfz"},
+        "keys": (33, 79), "credit": _KARO, "license": "CC0-1.0"},
     "double-bass": {
         "sound": "real upright bass", "desc": "double bass plucked: jazz, lo-fi, boom bap", "category": "bass",
         "fallback": "finger bass", "mb": 267, "range_test": "E2 A2 D2 G2", "repo": _SI + "dsmolken.double-bass",
@@ -185,9 +190,19 @@ def suoni() -> dict[str, dict]:
 # --------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=1)
+def _tls() -> ssl.SSLContext:
+    """Le radici del sistema piu' quelle di certifi: l'archivio di Windows puo' tenere una copia scaduta di
+    ISRG Root X2, e da sola fa rifiutare a Python il certificato (valido) di GitHub. La verifica resta attiva."""
+    c = ssl.create_default_context()
+    c.load_verify_locations(certifi.where())
+    return c
+
+
 def _http(url: str, timeout: float = 60.0) -> bytes:
     """L'unico punto che va in rete (nei test si sostituisce)."""
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "medit"}), timeout=timeout) as r:
+    req = urllib.request.Request(url, headers={"User-Agent": "medit"})
+    with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as r:
         return r.read()
 
 
@@ -221,6 +236,21 @@ def _scarica(repo: str, sha: str, albero: dict, rel: str, dove: Path) -> None:
     os.replace(tmp, f)
 
 
+def _mappa(c: dict, albero: dict, prog: str, dove: Path) -> campioni.Programma:
+    """La mappa letta fino in fondo: un #include puo' puntare a file di qualunque nome (anche .txt) e cartella,
+    e il nome puo' nascere da un #define. Quelli che mancano si scaricano quando la lettura li chiede."""
+    chiesti: set[str] = set()
+    while True:
+        try:
+            return campioni.Programma(dove, prog, c.get("cc"), c.get("default_path", ""), c.get("keys"))
+        except FileNotFoundError as exc:
+            rel = Path(exc.filename).relative_to(dove).as_posix()
+            if rel in chiesti:
+                raise
+            chiesti.add(rel)
+            _scarica(c["repo"], c["sha"], albero, rel, dove)
+
+
 def installa(nome: str, stampa=print, articolazioni: list[str] | None = None) -> dict:
     """Scarica uno strumento del catalogo. Prima le mappe, poi solo le registrazioni che servono."""
     id_ = trova(nome)
@@ -237,8 +267,7 @@ def installa(nome: str, stampa=print, articolazioni: list[str] | None = None) ->
         testi = [v for k, (v, _, _) in albero.items() if k.endswith(".sfz") and any(k.startswith(x) for x in cartelle)]
         with ThreadPoolExecutor(8) as ex:
             list(ex.map(lambda p: _scarica(c["repo"], c["sha"], albero, p, dove), testi))
-        servono = {f for p in prog.values()
-                   for f in campioni.Programma(dove, p, c.get("cc"), c.get("default_path", ""), c.get("keys")).files}
+        servono = {f for p in prog.values() for f in _mappa(c, albero, p, dove).files}
         if not servono:
             raise LibreriaError(f"{id_}: no samples in the map")
         tot = sum(albero.get(f.lower(), ("", 0, ""))[1] for f in servono)
@@ -267,6 +296,14 @@ def _pronto(id_: str, dove: Path, m: dict, prova: str | None) -> dict:
         shutil.rmtree(finale)
     os.replace(dove, finale)
     campioni.svuota()
+    if spost := _ottava(id_, m):
+        m["octave_shift"] = spost
+        (finale / campioni.MANIFESTO).write_text(json.dumps(m, indent=1), encoding="utf-8")
+        campioni.svuota()
+    if (testa := _testa(id_, m)) >= 0.004:
+        m["lead_in"] = testa
+        (finale / campioni.MANIFESTO).write_text(json.dumps(m, indent=1), encoding="utf-8")
+        campioni.svuota()
     m["gain_db"] = _tara(id_, m, prova)
     (finale / campioni.MANIFESTO).write_text(json.dumps(m, indent=1), encoding="utf-8")
     campioni.svuota()
@@ -274,6 +311,58 @@ def _pronto(id_: str, dove: Path, m: dict, prova: str | None) -> dict:
     lo, hi = p[0].estensione if p else (0, 127)
     return {"id": id_, "sound": m["sound"], "installed": True, "mb": m.get("mb", 0), "range": [lo, hi],
             "articulations": list(m["programs"]), "license": m.get("license", "")}
+
+
+def _nota_suonata(x: np.ndarray, sr: int) -> float | None:
+    """L'altezza MIDI (con decimali) di una nota sola, dall'autocorrelazione; None se non e' chiara."""
+    x = x - x.mean()
+    n = len(x)
+    ac = np.fft.irfft(np.abs(np.fft.rfft(x, 2 * n)) ** 2)[:min(n // 2, sr // 18)]
+    if ac[0] <= 1e-9:
+        return None
+    ac = ac / ac[0] / (1 - np.arange(len(ac)) / n)
+    k = int(np.argmax(ac < 0))                       # fuori dal lobo centrale
+    if k == 0:
+        return None
+    m = float(ac[k:].max())
+    picchi = np.flatnonzero((ac[1:-1] >= ac[:-2]) & (ac[1:-1] >= ac[2:]) & (ac[1:-1] > 0.88 * m)) + 1
+    picchi = picchi[picchi >= k]
+    return float(12 * np.log2(sr / picchi[0] / 440) + 69) if m > 0.85 and len(picchi) else None
+
+
+def _ottava(id_: str, m: dict) -> int:
+    """Di quanti semitoni spostare la mappa perche' un tasto suoni la sua nota. Basso e chitarra si scrivono
+    un'ottava sopra il suono, e molte mappe li seguono: si misura, e si corregge solo se tutte concordano."""
+    pr = campioni.programma(id_)
+    if m["category"] not in ("bass", "guitar") or pr is None:
+        return 0
+    sr, (lo, hi) = 44100, pr[0].estensione
+    scarti = []
+    for k in range(1, 6):
+        p = lo + (hi - lo) * k // 8
+        x = campioni.suona({"instrument": id_}, [(0, int(sr * 1.1), float(p), 95)], int(sr * 1.2), sr)
+        if (s := _nota_suonata(x.mean(0)[int(sr * 0.15):int(sr * 1.05)], sr)) is not None:
+            scarti.append(s - p)
+    ott = round(float(np.median(scarti)) / 12) * 12 if len(scarti) >= 3 else 0
+    return ott if ott and abs(ott) <= 24 and all(abs(s - ott) < 0.6 for s in scarti) else 0
+
+
+def _testa(id_: str, m: dict) -> float:
+    """Secondi prima dell'attacco in TUTTE le registrazioni (silenzio, o il fruscio della mano sulle corde): senza
+    saltarli lo strumento suona sempre in ritardo. Si prende il minimo, cosi' nessun attacco viene tagliato.
+    Archi e fiati no: il loro attacco lento e' musica, e l'esecutore lo anticipa."""
+    if m["category"] not in ("drums", "guitar", "bass", "keys", "pluck"):
+        return 0.0
+    sr, tempi = 44100, []
+    for art in m["programs"]:
+        pr = campioni.programma(id_, art)
+        lo, hi = pr[0].estensione if pr else (48, 72)
+        for i, p in enumerate([36, 38, 42] if m["category"] == "drums" else [lo + (hi - lo) * k // 8 for k in range(1, 7)]):
+            x = np.abs(campioni.suona({"instrument": id_, "articulation": art},
+                                      [(0, sr // 2, float(p), (60, 105)[i % 2])], sr // 2, sr)).max(0)
+            if (picco := float(x.max())) > 1e-4:
+                tempi.append(int(np.argmax(x > 0.3 * picco)) / sr)
+    return round(max(0.0, min(tempi) - 0.002), 4) if tempi else 0.0
 
 
 def _tara(id_: str, m: dict, prova: str | None) -> float:

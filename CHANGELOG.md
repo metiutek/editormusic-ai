@@ -8,6 +8,8 @@
   `instrument_install`, pulsante Instruments nell'editor, `medit instruments`) e i propri da importare, SFZ o
   cartelle di WAV (`instrument_import`).
   L'assistente scarica solo col permesso: l'editor mostra nome, peso e licenza e aspetta il si'.
+  All'installazione si misurano intonazione d'ottava, ritardo d'attacco e livello, cosi' ogni strumento entra
+  a tempo e al volume giusto. Lo scaricamento funziona anche dove Windows tiene certificati radice scaduti.
 - **`perform`**: una parte scritta sulla griglia suonata come un musicista (batteria, hi-hat trap, chitarra,
   basso, tasti, archi, fiati), con `feel` avanti, a tempo o rilassato.
 - **Effetto `amp`**: preamplificatore a valvole, toni e cassa microfonata per chitarra e basso, con quattro

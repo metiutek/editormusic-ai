@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from medit import analyze, campioni, effects, esecutori, libreria, render, sfz, synth
+from medit import analyze, campioni, effects, esecutori, libreria, presets, render, sfz, synth
 from medit.model import Note, to_dict
 from medit.store import EditError
 
@@ -175,7 +175,9 @@ def test_installa_solo_cio_che_serve(monkeypatch, tmp_path):
         f = tmp_path / "t.wav"
         sf.write(str(f), x, SR)
         return f.read_bytes()
-    repo = {"P/x.sfz": b"<region> sample=../S/A.wav key=36\n<region> sample=../S/mai.wav key=38 locc20=1", "S/a.wav": wav(tono(100)),
+    # l'include sta fuori dalla cartella, non si chiama .sfz e il suo nome nasce da un #define (come nel pianoforte vero)
+    repo = {"P/x.sfz": b'#define $D ../Dati\n#include "$D/note.txt"\n<region> sample=../S/mai.wav key=38 locc20=1',
+            "Dati/note.txt": b"<region> sample=../S/A.wav key=36", "S/a.wav": wav(tono(100)),
             "S/mai.wav": wav(tono(200)), "README.md": b"ciao"}
     chiesti = []
 
@@ -195,7 +197,7 @@ def test_installa_solo_cio_che_serve(monkeypatch, tmp_path):
     rotto = False
     chiesti.clear()
     r = libreria.installa("finto", lambda x: None)
-    assert sorted(chiesti) == ["P/x.sfz", "S/a.wav"] and r["installed"]        # maiuscole sbagliate comprese
+    assert sorted(chiesti) == ["Dati/note.txt", "P/x.sfz", "S/a.wav"] and r["installed"]        # maiuscole sbagliate comprese
     x = campioni.suona({"instrument": "finto"}, [(0, 4000, 36.0, 105)], SR, SR)
     assert rms(x) > 0.01
 
@@ -397,3 +399,44 @@ def test_l_agente_scarica_solo_col_permesso(monkeypatch):
     risposta[0] = "Yes, download"
     assert asyncio.run(ms.instrument_install("rhodes"))["installed"] and fatti[-1] == "rhodes"
     assert len(domande) == 2 and "11 MB" in domande[0]
+
+
+def test_downloads_always_verify_the_certificate():
+    import ssl
+    c = libreria._tls()
+    assert c.verify_mode == ssl.CERT_REQUIRED and c.check_hostname
+    nomi = {v for ca in c.get_ca_certs() for r in ca["subject"] for k, v in r if k == "commonName"}
+    assert "ISRG Root X1" in nomi        # le radici di certifi ci sono anche dove il sistema non le ha
+
+
+@pytest.mark.parametrize("ottava", [0, -12])
+def test_un_basso_mappato_come_si_scrive_torna_alla_sua_ottava(tmp_path, ottava):
+    d = tmp_path / "basso"
+    d.mkdir()
+    righe = []
+    for k in range(40, 65, 4):
+        sf.write(str(d / f"{k}.wav"), tono(440 * 2 ** ((k + ottava - 69) / 12), 1.5), SR)
+        righe.append(f"<region> sample={k}.wav lokey={k - 2} hikey={k + 1} pitch_keycenter={k}")
+    (d / "b.sfz").write_text("\n".join(righe), encoding="utf-8")
+    r = libreria.importa(str(d / "b.sfz"), "Basso scritto", "bass")
+    assert r["range"] == [38 + ottava, 65 + ottava]
+    x = campioni.suona({"instrument": r["id"]}, [(0, SR, 45.0, 100)], SR, SR).mean(0)
+    assert abs(libreria._nota_suonata(x[SR // 5:], SR) - 45) < 0.2      # il La scritto e' il La che suona
+
+
+def test_il_silenzio_in_testa_ai_file_non_ritarda_lo_strumento(tmp_path):
+    d = tmp_path / "chitarra"
+    d.mkdir()
+    for k, muto in ((48, 0.020), (60, 0.030)):       # si salta il minimo comune: nessun attacco tagliato
+        sf.write(str(d / f"{k}.wav"), np.concatenate([np.zeros(int(muto * SR), np.float32), tono(440 * 2 ** ((k - 69) / 12))]), SR)
+    (d / "g.sfz").write_text("<region> sample=48.wav lokey=40 hikey=53 pitch_keycenter=48\n"
+                             "<region> sample=60.wav lokey=54 hikey=72 pitch_keycenter=60", encoding="utf-8")
+    id_ = libreria.importa(str(d / "g.sfz"), "Con silenzio", "guitar")["id"]
+    assert 0.012 < campioni.manifesto(id_)["lead_in"] <= 0.020
+    x = np.abs(campioni.suona({"instrument": id_}, [(0, SR // 2, 48.0, 100)], SR, SR)).max(0)
+    assert np.argmax(x > 0.1 * x.max()) < 0.008 * SR
+
+
+def test_l_errore_di_un_suono_sconosciuto_nomina_gli_strumenti_veri():
+    with pytest.raises(ValueError, match="real electric piano"):
+        presets.sound("real rhodes")

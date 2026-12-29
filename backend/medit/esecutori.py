@@ -313,7 +313,7 @@ def _linee(note, m: _Mano, bpb, stile, feel, tecniche, fiato: bool):
             dura = prox - s + m.beat(45)
         arco = 7 * math.sin(math.pi * ((s % (2 * bpb)) / (2 * bpb)))
         # l'arco ci mette a partire: chi suona anticipa le note lunghe
-        anticipo = 0.0 if breve or fiato else -22.0
+        anticipo = 0.0 if breve or fiato else -60.0      # misurato: una sezione arriva a meta' suono in 90-240 ms
         # gli orchestrali non attaccano mai insieme al millisecondo
         scarto = m.beat(anticipo + m.r.uniform(0, 14) * m.q + FEEL[feel] * 0.7) + m.tempo(5)
         n.update(start=s + scarto, length=max(0.05, dura), velocity=_vel(n["velocity"] + arco + 0.3 * _accento(s, bpb) + m.tocco(4)))

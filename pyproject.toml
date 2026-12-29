@@ -56,6 +56,8 @@ dependencies = [
     "pillow>=10.0",
     # importato direttamente da mcp_server, non solo di rimbalzo da mcp
     "anyio>=4.0",
+    # radici TLS aggiornate per scaricare gli strumenti: su Windows l'archivio di sistema puo' averne di scadute
+    "certifi>=2024.7.4",
 ]
 
 [project.urls]

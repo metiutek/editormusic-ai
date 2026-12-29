@@ -201,13 +201,17 @@ class Programma:
     """Un file .sfz pronto da suonare."""
 
     def __init__(self, radice: Path, file: str, cc: dict | None = None, default_path: str = "",
-                 tasti: tuple[int, int] | None = None):
+                 tasti: tuple[int, int] | None = None, ottava: int = 0):
         d = sfz.leggi_file(file, radice, default_path)
         self.radice, self.file, self.curve = radice, file, d["curves"]
         self.cc = cc_iniziali(d["control"], cc)
         tutte = [Regione(r, i) for i, r in enumerate(d["regions"])]
         self.regioni = [r for r in tutte if sceglibile(r, self.cc) and (not tasti or
                                                                          (r.hikey >= tasti[0] and r.lokey <= tasti[1]))]
+        # strumenti mappati come si scrivono (il basso un'ottava sopra il suono): i tasti tornano al suono vero
+        for r in self.regioni if ottava else ():
+            r.lokey, r.hikey, r.center = r.lokey + ottava, r.hikey + ottava, r.center + ottava
+            r.fil_keycenter += ottava
         self.texts = d["texts"]
         self.files = sorted({r.path for r in self.regioni})
         self.tecniche = {r.sw_label.lower(): r.sw_last for r in self.regioni if r.sw_label and r.sw_last is not None}
@@ -240,7 +244,8 @@ def programma(id_: str, articolazione: str = "") -> tuple[Programma, dict] | Non
         p = _PROGRAMMI.get(chiave)
     if p is None:
         try:
-            p = Programma(cartella() / id_, m["programs"][nome], m.get("cc"), m.get("default_path", ""), m.get("keys"))
+            p = Programma(cartella() / id_, m["programs"][nome], m.get("cc"), m.get("default_path", ""), m.get("keys"),
+                          m.get("octave_shift", 0))
         except (OSError, sfz.SfzError):
             return None
         with _LOCK:
@@ -375,23 +380,26 @@ def ricampiona(x: np.ndarray, pos: np.ndarray, rapporto: float, loop: tuple[int,
         return np.pad(y, ((0, 0), (0, len(pos) - y.shape[-1]))) if y.shape[-1] < len(pos) else y.copy()
     tab = _tabella(min(1.0, 1.0 / max(rapporto, 1e-6)))
     larg = tab.shape[1]
-    vicini = np.arange(-larg // 2 + 1, larg // 2 + 1)
+    # i vicini di ogni posizione sono una finestra contigua di ``est``: silenzio prima e dopo il file, oppure
+    # il file fino alla fine del giro seguito dal giro stesso (piu' una finestra)
+    if loop is None:
+        est = np.pad(x, ((0, 0), (larg, larg)))
+    else:
+        ls, le = loop
+        giro = le - ls + 1
+        est = np.concatenate([np.zeros((x.shape[0], larg), x.dtype), x[:, :le + 1],
+                              x[:, ls + np.arange(giro + larg) % giro]], axis=1)
+    finestre = [np.lib.stride_tricks.sliding_window_view(c, larg) for c in est]
     out = np.empty((x.shape[0], len(pos)), dtype=np.float32)
-    B = 32768
+    B = 4096                                         # il blocco sta nella cache del processore
     for a in range(0, len(pos), B):
         p = pos[a:a + B]
         i = np.floor(p).astype(np.int64)
         w = tab[np.rint((p - i) * _FASI).astype(np.int64)]
-        idx = i[:, None] + vicini[None, :]
-        if loop is not None:
-            ls, le = loop
-            idx = np.where(idx > le, ls + (idx - ls) % (le - ls + 1), idx)
-        fuori = (idx < 0) | (idx >= N)
-        idx = np.clip(idx, 0, N - 1)
-        for c in range(x.shape[0]):
-            v = x[c][idx]
-            v[fuori] = 0.0
-            out[c, a:a + B] = np.einsum("ij,ij->i", v, w)
+        s = i - larg // 2 + 1
+        s = np.clip(s, -larg, N) if loop is None else np.where(s > le, le + 1 + (s - le - 1) % giro, s)
+        for c, f in enumerate(finestre):
+            out[c, a:a + B] = np.einsum("ij,ij->i", f[s + larg], w)
     return out
 
 
@@ -429,6 +437,9 @@ def _voce(pr: Programma, r: Regione, p: dict, pitch: float, vel: float, n_on: in
     rapporto = base * 2 ** (semi / 12.0)
     inizio = max(0.0, val("offset"))
     attacco = max(val("ampeg_attack"), p["attack"], 0.0)
+    if r.trigger == "attack" and p.get("_testa"):    # cio' che precede l'attacco, misurato all'installazione
+        inizio += p["_testa"] * sr0
+        attacco = max(attacco, 0.0015)
     if legato:                                       # si entra dopo l'attacco, come una legatura
         inizio += min(0.07 * sr0, x.shape[-1] * 0.1)
         attacco = max(attacco, 0.03)
@@ -446,7 +457,7 @@ def _voce(pr: Programma, r: Regione, p: dict, pitch: float, vel: float, n_on: in
     uno = modo == "one_shot" or r.trigger.startswith("release")
     rel = max(0.004, val("ampeg_release") * p["release"])
     n_file = int((fine - inizio) / rapporto)
-    n = n_on + int(rel * 6 * sr) if not uno else n_file
+    n = n_on + int(rel * 3 * sr) if not uno else n_file     # tre rilasci = -120 dB: oltre non si sente
     if loop is None:
         n = min(n, n_file)
     n = min(n, int((CAMPIONI_MAX_S if loop is None else 120.0) * sr))
@@ -610,7 +621,7 @@ def suona(params: dict, eventi: list, length: int, sr: int, seed: int = 0, start
     if m is None:
         return _ripiego(p, eventi, length, sr, seed, start)
     out = np.zeros((2, length), dtype=np.float64)
-    p["_sr"] = sr
+    p["_sr"], p["_testa"] = sr, _f(m.get("lead_in"))
     pk = json.dumps([p, firma(p["instrument"])], sort_keys=True, default=str)
     for v in _voci(eventi, p, seed):
         s0, dur, r, pr, tasto, vel, cc, (da, lega), taglia, sfuma, g = v

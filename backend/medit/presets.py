@@ -404,7 +404,7 @@ def sound(name: str) -> dict:
     for k, v in {**SOUNDS, **libreria.suoni(), **u}.items():
         if k.lower() == low:
             return v
-    raise ValueError(f"unknown sound {name!r}; available: {', '.join(list(SOUNDS) + list(u))}")
+    raise ValueError(f"unknown sound {name!r}; available: {', '.join([*SOUNDS, *libreria.suoni(), *u])}")
 
 
 def chain(name: str) -> dict:
