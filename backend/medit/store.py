@@ -1345,7 +1345,7 @@ class Store:
         id_ = str(i.params.get("instrument", ""))
         mb = (libreria.CATALOGO.get(id_) or {}).get("mb")
         return {"not_installed": f"{id_!r} is not on this computer: {libreria.ripiego(id_)!r} plays in its place"
-                + (f". instrument_install downloads it ({mb} MB): ask the user first" if mb else "")}
+                + (f". instrument_install downloads it ({mb} MB) with the user's permission" if mb else "")}
 
     # ---- esecutori -----------------------------------------------------
     def perform(self, target: str, player: str | None = None, style: str = "", feel: str = "tight",

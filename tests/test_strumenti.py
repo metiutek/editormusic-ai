@@ -345,26 +345,55 @@ def test_strumenti_mcp(tmp_path, monkeypatch):
         asyncio.run(ms.instrument_install("theremin"))
 
 
-def test_api_scarica_in_background(monkeypatch):
+def _aspetta(c):
     import time
+    for _ in range(200):
+        j = c.get("/api/instruments").json()
+        if not j["job"]["running"]:
+            return j
+        time.sleep(0.02)
+    raise AssertionError("still downloading")
 
+
+def test_pulsante_scarica_in_coda(monkeypatch):
     from fastapi.testclient import TestClient
 
     from medit import api
     fatti = []
 
-    def finta(id_, stampa):
+    def finta(id_, stampa, art=None):
         fatti.append(id_)
         stampa("half")
-        raise libreria.LibreriaError("no network")
+        if id_ == "harp":
+            raise libreria.LibreriaError("no network")
+        return {"id": id_}
     monkeypatch.setattr(libreria, "installa", finta)
     c = TestClient(api.app)
-    assert c.post("/api/instruments/theremin").status_code == 404
-    assert c.post("/api/instruments/rhodes").status_code == 200
-    for _ in range(100):
-        j = c.get("/api/instruments").json()
-        if not j["job"]["running"]:
-            break
-        time.sleep(0.02)
-    assert fatti == ["rhodes"] and j["job"] == {"running": "", "log": "half", "error": "no network"}
-    assert len(j["instruments"]) == len(libreria.CATALOGO)
+    assert c.post("/api/instruments", json={"ids": ["theremin"]}).status_code == 404 and not fatti
+    assert c.post("/api/instruments", json={"ids": ["rhodes", "marimba"]}).status_code == 200
+    j = _aspetta(c)
+    assert fatti == ["rhodes", "marimba"] and j["job"]["error"] == "" and len(j["instruments"]) == len(libreria.CATALOGO)
+    c.post("/api/instruments", json={"ids": ["harp", "flute"]})
+    assert _aspetta(c)["job"] == {"running": "", "queue": [], "log": "half", "error": "no network"} and "flute" not in fatti
+
+
+def test_l_agente_scarica_solo_col_permesso(monkeypatch):
+    import asyncio
+
+    from medit import api
+    from medit import mcp_server as ms
+    fatti, domande = [], []
+    monkeypatch.setattr(libreria, "installa", lambda id_, stampa, art=None: fatti.append(id_) or {"id": id_, "installed": True})
+    r = asyncio.run(ms.instrument_install("real piano"))
+    assert not r["installed"] and "73 MB" in r["needs_permission"] and not fatti
+    assert asyncio.run(ms.instrument_install("real piano", approved=True))["installed"] and fatti == ["grand-piano"]
+    # con l'editor aperto decide la finestra, anche se l'agente dice di avere gia' il permesso
+    risposta = ["No"]
+    monkeypatch.setattr(api.S, "listeners", {object()})
+    monkeypatch.setattr(api.S, "publish", lambda e: None)
+    monkeypatch.setattr(api, "MCP_ATTIVO", True)
+    monkeypatch.setattr(api, "chiedi", lambda q, t=0: domande.append(q[0]["domanda"]) or {"risposte": {"q": risposta[0]}})
+    assert not asyncio.run(ms.instrument_install("rhodes", approved=True))["installed"] and fatti == ["grand-piano"]
+    risposta[0] = "Yes, download"
+    assert asyncio.run(ms.instrument_install("rhodes"))["installed"] and fatti[-1] == "rhodes"
+    assert len(domande) == 2 and "11 MB" in domande[0]

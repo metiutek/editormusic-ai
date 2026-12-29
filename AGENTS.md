@@ -115,6 +115,8 @@ Scelte non ovvie:
   registrazione suona (round robin, random, chi strozza chi) si decide in `campioni._voci` da **tutte** le note
   della clip, non dal tratto richiesto; la coda di una voce resta sotto `synth._CODA_MAX_S`: cosi' un pezzo
   coincide col render intero. `libreria._http` e' l'unico punto in rete (sostituito nei test).
+  **Scaricare non e' una decisione dell'agente**: `instrument_install` passa da `api.conferma_scarica`, come
+  l'export; senza editor aperto torna `needs_permission` finche' non riceve `approved=true`.
 - **`perform` riscrive le note** (e ci scrive dentro lo swing): e' una modifica come le altre, si annulla con undo.
 - **La voce e' uno strumento** (`voice`, `canto.py`): `sing` scrive note con `lyric`/`expr` su una traccia MIDI, il
   render canta frase per frase con una cache per frase (cambiare una nota rifa' solo la sua frase). `lyric`/`expr`

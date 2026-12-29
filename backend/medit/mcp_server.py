@@ -82,7 +82,8 @@ guardata e' una parte non fatta.
 I suoni "real ..." sono registrazioni di strumenti veri (piano, Rhodes, chitarre,
 bassi, batterie, archi, fiati), suonate dal PC. Lavora come un produttore:
 1. list_instruments: cosa c'e' e cosa si puo' scaricare. instrument_install
-   scarica (gratis, peso in MB nella lista): chiedi prima all'utente.
+   scarica (gratis, peso in MB nella lista) solo col permesso dell'utente: con
+   l'editor aperto lo chiede lui; approved=true solo dopo un si' in chat.
 2. Una traccia per volta: batteria, basso, accordi, melodia, colori. Scrivi le
    note, poi perform(clip) le fa suonare come un musicista (pennate vere sulle
    corde, note fantasma, rullate di hi-hat, pedale, respiri), poi preview e
@@ -497,11 +498,27 @@ def list_instruments(category: str | None = None) -> list:
 
 
 @_strumento()
-async def instrument_install(instrument: str, articulations: list[str] | None = None) -> dict:
-    """Download a real instrument of list_instruments to this computer (once, for every song). It uses disk
-    space and network: tell the user the size and ask first. articulations = only some of them (smaller)."""
+async def instrument_install(instrument: str, articulations: list[str] | None = None, approved: bool = False) -> dict:
+    """Download a real instrument of list_instruments to this computer (once, for every song). Only with the
+    user's permission: with the editor open it asks them there and waits. Without the editor, tell the user
+    name and size in the conversation and pass approved=true only after they said yes to this download.
+    articulations = only some of them (smaller)."""
     try:
-        return await _off(libreria.installa, instrument, lambda x: None, articulations)
+        id_ = libreria.trova(instrument)
+        c = libreria.CATALOGO.get(id_)
+        if c is None or libreria.campioni.manifesto(id_):
+            return {"id": id_, "installed": True, "note": "already installed"}
+        api = sys.modules.get("medit.api")
+        editor = api is not None and bool(api.S.listeners) and bool(api.MCP_ATTIVO or api.background_info())
+        if editor:
+            if not await anyio.to_thread.run_sync(api.conferma_scarica, id_):
+                return {"installed": False, "reason": "the user did not agree to the download: use a built-in sound"}
+            api.libreria_occupa([id_])
+            return await _off(api.libreria_scarica, articulations)
+        if not approved:
+            return {"installed": False, "needs_permission": f"ask the user: download {c['sound']} ({c['mb']} MB, "
+                    f"{c['license']})? Then call again with approved=true"}
+        return await _off(libreria.installa, id_, lambda x: None, articulations)
     except libreria.LibreriaError as exc:
         raise EditError(str(exc)) from exc
 

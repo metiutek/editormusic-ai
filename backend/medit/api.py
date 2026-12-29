@@ -898,6 +898,12 @@ def conferma_export(path: str, timeout: float = 600) -> bool:
     return domande.approvato(chiedi(domande.conferma_export(path), timeout))
 
 
+def conferma_scarica(id_: str, timeout: float = 600) -> bool:
+    """L'agente vuole scaricare uno strumento: lo decide l'utente, nel browser."""
+    c = libreria.CATALOGO[id_]
+    return domande.approvato(chiedi(domande.conferma_scarica(c["sound"], c["desc"], c["mb"], c["license"]), timeout))
+
+
 @app.get("/api/domanda")
 def domanda_aperta() -> dict:
     d = S.domanda
@@ -1030,17 +1036,39 @@ def singer_installa() -> dict:
     return singer_stato()
 
 
-_LIBRERIA: dict = {"running": "", "log": "", "error": ""}
+# uno scaricamento per volta, dal pulsante o dall'assistente: lo stato e' lo stesso e il pannello lo mostra
+_LIBRERIA: dict = {"running": "", "queue": [], "log": "", "error": ""}
+_LIBRERIA_LOCK = threading.Lock()
 
 
-def _libreria_lavoro(id_: str) -> None:
+def libreria_occupa(ids: list[str]) -> None:
+    with _LIBRERIA_LOCK:
+        if _LIBRERIA["running"]:
+            raise libreria.LibreriaError(f"already downloading {_LIBRERIA['running']}")
+        _LIBRERIA.update(running=ids[0], queue=ids[1:], log="", error="")
+
+
+def libreria_scarica(articolazioni: list[str] | None = None) -> dict:
+    """Scarica cio' che ``libreria_occupa`` ha messo in coda. Un errore ferma la coda e si legge nel pannello."""
     try:
-        libreria.installa(id_, lambda x: _LIBRERIA.update(log=x))
+        while True:
+            r = libreria.installa(_LIBRERIA["running"], lambda x: _LIBRERIA.update(log=x), articolazioni)
+            S.publish({"type": "instruments"})
+            if not _LIBRERIA["queue"]:
+                break
+            _LIBRERIA.update(running=_LIBRERIA["queue"][0], queue=_LIBRERIA["queue"][1:], log="")
         S.prerender()               # le tracce che suonavano il ripiego ora hanno lo strumento
-    except (libreria.LibreriaError, OSError) as exc:
+        return r
+    except Exception as exc:
         _LIBRERIA["error"] = str(exc)
+        raise
     finally:
-        _LIBRERIA["running"] = ""
+        _LIBRERIA.update(running="", queue=[])
+
+
+def _libreria_lavoro() -> None:
+    with contextlib.suppress(libreria.LibreriaError, OSError):      # l'errore sta gia' in _LIBRERIA
+        libreria_scarica()
 
 
 @app.get("/api/instruments")
@@ -1048,15 +1076,21 @@ def strumenti_veri() -> dict:
     return {"instruments": libreria.elenco(), "job": dict(_LIBRERIA), "sounds": presets.describe_sounds()}
 
 
-@app.post("/api/instruments/{id_}")
-def strumento_installa(id_: str) -> dict:
-    """Scarica uno strumento della libreria in background: lo stato si legge da GET."""
-    if _LIBRERIA["running"]:
-        raise HTTPException(409, f"already downloading {_LIBRERIA['running']}")
-    if id_ not in libreria.CATALOGO:
-        raise HTTPException(404, f"unknown instrument {id_!r}")
-    _LIBRERIA.update(running=id_, log="", error="")
-    threading.Thread(target=_libreria_lavoro, args=(id_,), daemon=True).start()
+class ScaricaBody(BaseModel):
+    ids: list[str]
+
+
+@app.post("/api/instruments")
+def strumenti_scarica(body: ScaricaBody) -> dict:
+    """Il pulsante Download: uno o piu' strumenti in background, lo stato si legge da GET."""
+    ignoti = [x for x in body.ids if x not in libreria.CATALOGO]
+    if ignoti or not body.ids:
+        raise HTTPException(404, f"unknown instrument {', '.join(ignoti) or '(none)'}")
+    try:
+        libreria_occupa(body.ids)
+    except libreria.LibreriaError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    threading.Thread(target=_libreria_lavoro, daemon=True).start()
     return {"job": dict(_LIBRERIA)}
 
 

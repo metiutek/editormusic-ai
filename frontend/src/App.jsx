@@ -7,6 +7,7 @@ import AiPanel from './AiPanel.jsx'
 import Arrange from './Arrange.jsx'
 import Chat from './Chat.jsx'
 import Compose from './Compose.jsx'
+import RealInstruments from './Strumenti.jsx'
 import { Browse, Export, Modal, NewSong, Questions } from './Dialogs.jsx'
 import Icon from './Icons.jsx'
 import Dock from './Dock.jsx'
@@ -80,6 +81,7 @@ export default function App() {
     api('/api/domanda').then(r => r?.domanda && setQuestion(r.domanda)).catch(() => {})
     return connectEvents(ev => {
       if (ev.type === 'project') ricarica()
+      if (ev.type === 'instruments') api('/api/presets').then(p => setCatalog(c => ({ ...c, ...p })))   // scaricato uno strumento
       if (ev.type === 'voice') player.current.voiceReady(ev.t0, ev.t1)   // la voce vera ha sostituito la guida
       if (ev.type === 'domande') setQuestion({ id: ev.id, domande: ev.domande })
       if (ev.type === 'domande_chiuse') setQuestion(q => (q && q.id === ev.id ? null : q))
@@ -394,6 +396,7 @@ export default function App() {
               onClick={() => { setRollClip(null); setDock(d => (d.open && d.view === 'mixer' && !rc ? { ...d, open: false } : { open: true, view: 'mixer' })) }}><Icon name="sliders" size={13} /> Mixer</button>
             <button className={dock.open && dock.view === 'master' && !rc ? 'on' : ''} title="Master effects and mastering"
               onClick={() => { setRollClip(null); setDock(d => (d.open && d.view === 'master' && !rc ? { ...d, open: false } : { open: true, view: 'master' })) }}>Master</button>
+              <button onClick={() => setDialog('instruments')} title="Real recorded instruments: use or download"><Icon name="piano" size={14} /> Instruments</button>
             <span className="hint ellipsis">{Math.round(project.bars * 100) / 100} bars · {fmtTime(project.duration_s)} · double-click a name to rename · right-click for more · Ctrl+wheel to zoom</span>
           </div>
           <Arrange project={project} ppb={ppb} setPpb={setPpb} selection={sel} setSelection={selectArr}
@@ -450,6 +453,8 @@ export default function App() {
         {dialog.done.stems && <p className="hint">{dialog.done.stems.length} stems</p>}
         <div className="modal-foot"><button className="primary" onClick={() => setDialog(null)}>OK</button></div>
       </Modal>}
+      {dialog === 'instruments' && <RealInstruments track={project.tracks.find(t => t.id === selectedTrack?.id)} run={run}
+        onSounds={sounds => setCatalog(c => ({ ...c, sounds }))} onClose={() => setDialog(null)} />}
       {dialog === 'saveas' && <SaveAs home={catalog.home} name={project.name} onClose={() => setDialog(null)}
         onSave={async path => { try { setSt(await api('/api/project/save', { body: { path } })); setDialog(null) } catch (e) { setErr(e.message) } }} />}
       {question && <Questions q={question} onAnswer={async risposte => {

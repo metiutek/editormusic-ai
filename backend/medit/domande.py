@@ -103,8 +103,21 @@ def conferma_export(output: str, dettaglio: str = "") -> list[dict]:
     }]
 
 
+def conferma_scarica(suono: str, desc: str, mb: float, licenza: str) -> list[dict]:
+    """La domanda che precede ogni strumento scaricato dall'assistente."""
+    return [{
+        "domanda": f"The assistant wants to download \"{suono}\" ({mb:g} MB). Go ahead?",
+        "titolo": "Instrument",
+        "opzioni": [
+            {"etichetta": "Yes, download", "descrizione": f"{desc}. License: {licenza}. Once, for every song"},
+            {"etichetta": "No", "descrizione": "nothing is downloaded, a built-in sound plays instead"},
+        ],
+        "multipla": False,
+    }]
+
+
 def approvato(esito: dict) -> bool:
-    """Vero solo se l'utente ha scelto esplicitamente di esportare."""
+    """Vero solo se l'utente ha scelto esplicitamente il si'."""
     if esito.get("annullata"):
         return False
     risposte = list((esito.get("risposte") or {}).values())
